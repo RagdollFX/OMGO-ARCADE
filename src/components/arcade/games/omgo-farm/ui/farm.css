@@ -1,0 +1,385 @@
+/* OMGO FARM – Holzrahmen, Pergament und lackierte Werkzeugtasten. */
+.farm {
+  --f-panel: #f5e7cb;
+  --f-panel-2: #ebd9b5;
+  --f-line: #cfb78e;
+  --f-line-2: #9c815e;
+  --f-edge: #493b30;
+  --f-text: #392f29;
+  --f-muted: #675842;
+  --f-green: #477554;
+  --f-green-d: #315743;
+  --f-gold: #e5ac45;
+  --f-red: #a9483c;
+  --f-sky: #5198b0;
+  --f-shadow: 2px 3px 0 rgb(46 42 33 / 44%);
+  --f-font: 'Arcade Sans', sans-serif;
+  --f-pixel: 'Press Start 2P', ui-monospace, monospace;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--f-text);
+  font-family: var(--f-font);
+  background: #9fc9e8;
+  container-type: size;
+  user-select: none;
+}
+
+.farm__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+.farm .f-card {
+  border: 2px solid var(--f-edge);
+  background-color: var(--f-panel);
+  box-shadow: inset 2px 2px #fff2d5, inset -2px -2px #c8aa80, var(--f-shadow);
+}
+.farm .f-window {
+  border: 10px solid var(--f-edge);
+  border-image: url('./art/sprites/frame.png') 5 / 10px stretch;
+  image-rendering: pixelated;
+  box-shadow: 3px 5px 0 rgb(46 42 33 / 50%);
+}
+.farm .f-btn {
+  --button-skin: url('./art/sprites/button.png');
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 1px 10px;
+  border: 5px solid transparent;
+  border-image: var(--button-skin) 3 fill / 5px stretch;
+  image-rendering: pixelated;
+  color: #352a22;
+  font: 750 13px/1.25 var(--f-font);
+  cursor: pointer;
+}
+.farm .f-btn--primary {
+  --button-skin: url('./art/sprites/button-leaf.png');
+  color: #fff6dd;
+}
+.farm .f-btn--gold {
+  --button-skin: url('./art/sprites/button-honey.png');
+}
+.farm .f-btn:hover:enabled {
+  filter: brightness(1.09);
+}
+.farm .f-btn:active:enabled {
+  transform: translateY(2px);
+  filter: brightness(.94);
+}
+.farm .f-btn:disabled {
+  filter: grayscale(.85);
+  opacity: .66;
+  cursor: not-allowed;
+}
+.farm :is(button, input):focus-visible {
+  outline: 3px solid #22667a;
+  outline-offset: 2px;
+}
+.farm .f-btn--small {
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.farm .f-muted {
+  color: var(--f-muted);
+}
+.farm .f-coin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 800;
+  color: #8a5a12;
+}
+.farm .f-coin i {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  background: url('./art/sprites/coin.png') center / contain no-repeat;
+  image-rendering: pixelated;
+}
+
+/* ---------- Slots ---------- */
+.farm .f-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 2px solid #83694f;
+  background-color: #e5cd9f;
+  box-shadow: inset 2px 2px #bfa47d, inset -2px -2px #f8e7bf;
+  cursor: pointer;
+}
+.farm .f-slot:hover {
+  background-color: #f1dbb0;
+}
+.farm .f-slot--active {
+  border-color: #473b2b;
+  background-color: #ffdf85;
+  box-shadow: inset 0 0 0 2px #f4bd58, 0 -3px #fff1b5, 0 3px #775739;
+  transform: translateY(-2px);
+}
+.farm .f-slot--drop {
+  outline: 3px solid var(--f-green);
+  outline-offset: -3px;
+}
+.farm .f-slot img {
+  width: 40px;
+  height: 40px;
+  image-rendering: pixelated;
+  pointer-events: none;
+  filter: drop-shadow(1px 2px 0 rgb(70 45 20 / 25%));
+}
+.farm .f-slot__n {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow:
+    0 1px 0 #5a3e2b,
+    0 0 3px #5a3e2b;
+  pointer-events: none;
+}
+.farm .f-slot__key {
+  position: absolute;
+  left: 5px;
+  top: 2px;
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--f-muted);
+  pointer-events: none;
+}
+.farm .f-slot__bar {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 4px;
+  height: 4px;
+  background: rgb(0 0 0 / 12%);
+  overflow: hidden;
+  pointer-events: none;
+}
+.farm .f-slot__bar i {
+  display: block;
+  height: 100%;
+  background: var(--f-sky);
+}
+
+/* ---------- Panels ---------- */
+.farm .f-panel {
+  position: absolute;
+  top: calc(50% - 26px);
+  left: 50%;
+  translate: -50% -50%;
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100% - 32px));
+  max-height: calc(100% - 170px);
+  z-index: 20;
+}
+.farm .f-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: #365d4d;
+  color: #fff2d5;
+  border-bottom: 3px solid #254738;
+}
+.farm .f-panel__head img {
+  width: 32px;
+  height: 32px;
+}
+.farm .f-panel__head .f-coin {
+  color: #ffe19a;
+}
+.farm .f-panel__head h2 {
+  margin: 0;
+  font: 400 clamp(11px, 1.6cqw, 15px)/1.5 var(--f-pixel);
+}
+.farm .f-panel__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 16px;
+}
+.farm .f-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: #dbbf93;
+  border-bottom: 2px solid #b99a72;
+}
+.farm .f-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #b2926a;
+  background: #eddbb9;
+  color: var(--f-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.farm .f-tab--on {
+  background: var(--f-green-d);
+  color: #fff3d6;
+  border-color: #254738;
+}
+.farm .f-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 10px;
+}
+.farm .f-offer {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  box-shadow: 0 2px #c6ad83;
+  border: 1px solid var(--f-line);
+  background: #fff3da;
+}
+.farm .f-offer img {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.farm .f-offer__info {
+  flex: 1;
+  min-width: 0;
+}
+.farm .f-offer__name {
+  font-weight: 800;
+  font-size: 14px;
+}
+.farm .f-offer__desc {
+  font-size: 12px;
+  color: var(--f-muted);
+  line-height: 1.35;
+}
+.farm .f-offer--locked {
+  background: #e8dcc6;
+}
+
+.farm .f-tooltip {
+  position: absolute;
+  z-index: 60;
+  width: 230px;
+  padding: 10px 12px;
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.farm .f-tooltip strong {
+  display: block;
+  font-size: 14px;
+}
+
+.farm .f-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: rgb(60 40 25 / 18%);
+}
+
+.fpanel-enter-active,
+.fpanel-leave-active {
+  transition:
+    opacity 0.18s,
+    scale 0.18s;
+}
+.fpanel-enter-from,
+.fpanel-leave-to {
+  opacity: 0;
+  scale: 0.96;
+}
+.ftoast-enter-active,
+.ftoast-leave-active {
+  transition:
+    opacity 0.25s,
+    translate 0.25s;
+}
+.ftoast-enter-from,
+.ftoast-leave-to {
+  opacity: 0;
+  translate: 0 -8px;
+}
+.ffeed-enter-active,
+.ffeed-leave-active {
+  transition:
+    opacity 0.3s,
+    translate 0.3s;
+}
+.ffeed-enter-from {
+  opacity: 0;
+  translate: -12px 0;
+}
+.ffeed-leave-to {
+  opacity: 0;
+  translate: 0 -10px;
+}
+
+.farm input[type='range'] {
+  width: 100%;
+  accent-color: var(--f-green);
+}
+.farm .f-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  box-shadow: inset 2px 2px #dfcaa6;
+  border: 1px solid var(--f-line-2);
+  background: #fff3da;
+  color: var(--f-text);
+  font: inherit;
+}
+.farm .f-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--f-line);
+  background: rgb(125 88 52 / 10%);
+  font-size: 11px;
+  font-weight: 700;
+}
+.farm .f-progress {
+  height: 8px;
+  background: rgb(125 88 52 / 14%);
+  overflow: hidden;
+}
+.farm .f-progress i {
+  display: block;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #548257 0 8px, #79a361 8px 10px);
+  transition: width 0.3s;
+}
+@container (max-height: 480px) {
+  .farm .f-panel {
+    top: 50%;
+    max-height: calc(100% - 16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .farm *, .farm *::before, .farm *::after {
+    transition-duration: 0s !important;
+  }
+}

@@ -1,0 +1,152 @@
+/* OMGO PETS – Oberfläche. Gemütliche Pastell-Nacht passend zum OMGO Arcade (Gold = Credits wie im Automaten).
+   Alles ist unter .pets gekapselt, damit Creative Manager und andere Arcade-Spiele unberührt bleiben. */
+.pets {
+  --p-bg: #241c38;
+  --p-panel: rgb(44 35 72 / 92%);
+  --p-panel2: #3a2f5c;
+  --p-line: rgb(255 255 255 / 12%);
+  --p-text: #fff8fb;
+  --p-muted: #cbbfe3;
+  --p-pink: #ff8fb3;
+  --p-mint: #7ef0c8;
+  --p-sky: #7ac8ff;
+  --p-gold: var(--color-primary, #ffc547);
+  --p-orange: #ff9f43;
+  --p-radius: 14px;
+  --p-pixel: 'Press Start 2P', ui-monospace, monospace;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  /* Füllt den Bildschirm des Automaten */
+  height: 100%;
+  overflow: hidden;
+  color: var(--p-text);
+  font-family: 'Arcade Sans', sans-serif;
+  background: var(--p-bg);
+  container-type: size;
+}
+
+.pets__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.pets .p-card {
+  border-radius: var(--p-radius);
+  border: 1px solid var(--p-line);
+  background: var(--p-panel);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 30%);
+}
+
+.pets .p-title {
+  font-family: var(--p-pixel);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--p-pink);
+  text-shadow: 0 0 10px rgb(255 143 179 / 45%);
+}
+
+.pets .p-credits {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 30%);
+  color: var(--p-gold);
+  font-family: var(--p-pixel);
+  font-size: 11px;
+}
+
+.pets .p-muted {
+  color: var(--p-muted);
+  font-size: 13px;
+}
+
+/* Gegenstandskarten (Shop, Inventar, Garderobe, Case-Opening) */
+.pets .p-item {
+  --rc: #b4bccb;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--p-line);
+  border-bottom: 3px solid var(--rc);
+  background: linear-gradient(180deg, rgb(255 255 255 / 6%), color-mix(in srgb, var(--rc) 18%, transparent));
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s, background 0.12s;
+}
+.pets .p-item:hover {
+  transform: translateY(-2px);
+}
+.pets .p-item--on {
+  outline: 2px solid var(--p-mint);
+  outline-offset: 1px;
+}
+.pets .p-item--locked img {
+  filter: grayscale(0.85) brightness(0.65);
+}
+.pets .p-item img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  pointer-events: none;
+}
+.pets .p-item__name {
+  font-size: 11px;
+  line-height: 1.2;
+  min-height: 2.4em;
+  display: flex;
+  align-items: center;
+}
+.pets .p-item__badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--p-text);
+  text-shadow: 0 1px 2px #000;
+}
+.pets .p-item__lock {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  opacity: 0.8;
+}
+
+.pets .rarity-common { --rc: #b4bccb; }
+.pets .rarity-uncommon { --rc: #5fd37f; }
+.pets .rarity-rare { --rc: #4f8dff; }
+.pets .rarity-epic { --rc: #b65cff; }
+.pets .rarity-legendary { --rc: #ffc547; }
+.pets .p-rarity { color: var(--rc); font-weight: 800; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; }
+
+.pets .p-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+}
+
+.pets .p-section {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--p-muted);
+}
+
+.pets ::-webkit-scrollbar { width: 8px; }
+.pets ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / 18%); border-radius: 8px; }

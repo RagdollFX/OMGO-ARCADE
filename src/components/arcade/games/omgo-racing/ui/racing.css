@@ -1,0 +1,164 @@
+/* OMGO RACING – Oberfläche. Farben aus dem Logo: Neon-Cyan, Sonnengelb/Orange, Magenta, Limette auf Nachtblau.
+   Alles ist unter .racing gekapselt, damit der Creative Manager und andere Arcade-Spiele unberührt bleiben. */
+.racing {
+  --r-bg: #0b151b;
+  --r-bg2: #111f29;
+  --r-panel: #172932;
+  --r-panel2: #223b45;
+  --r-line: #45616c;
+  --r-cyan: #73e4da;
+  --r-gold: #ffc45a;
+  --r-orange: #ff8a1e;
+  --r-pink: #ff3dd8;
+  --r-lime: #c6ff3a;
+  --r-red: #ff5a6a;
+  --r-text: #fcf5e6;
+  --r-muted: #aec3c8;
+  --r-radius: 6px;
+  --r-title: 'Press Start Compact', monospace;
+  --r-pixel: 'Press Start 2P', ui-monospace, monospace;
+  color: var(--r-text);
+  font-family: 'Arcade Sans', sans-serif;
+}
+
+.racing .r-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: clamp(12px, 2cqw, 24px);
+  overflow: auto;
+  background:
+    radial-gradient(ellipse at 82% -15%, rgb(86 149 149 / 20%), transparent 56%),
+    repeating-linear-gradient(118deg, transparent 0 27px, rgb(130 170 171 / 3%) 28px 29px),
+    var(--r-bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--r-line) var(--r-bg);
+}
+
+.racing .r-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-radius: var(--r-radius);
+  border: 1px solid var(--r-line);
+  border-left: 4px solid var(--r-cyan);
+  background: linear-gradient(90deg, var(--r-panel2), var(--r-panel) 60%, var(--r-bg2));
+}
+.racing .r-head h2 {
+  margin: 0;
+  font-family: var(--r-title);
+  font-size: clamp(22px, 3cqw, 34px);
+  font-style: italic;
+  padding-right: 0.2em; /* kursiver Verlaufstext wird sonst am Ende abgeschnitten */
+  letter-spacing: 0.02em;
+  color:var(--r-text);
+}
+
+.racing .r-panel {
+  background: var(--r-panel);
+  border: 1px solid var(--r-line);
+  border-radius: var(--r-radius);
+  box-shadow: 0 3px 0 #0a0820;
+}
+.racing .r-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--r-muted);
+}
+.racing .r-credits {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--r-radius);
+  border: 1px solid var(--r-line);
+  background: var(--r-bg);
+  color: var(--r-gold);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Buttons im Racing-Look (überschreibt Vuetify nur innerhalb von .racing) */
+.racing .v-btn {
+  background: var(--r-panel2);
+  color: var(--r-text);
+  border: 1px solid var(--r-line);
+  border-radius: var(--r-radius);
+  box-shadow: 0 2px 0 #0a0820;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+.racing .v-btn:hover { background: #314c57; }
+.racing .v-btn__overlay, .racing .v-btn__underlay { display: none; }
+.racing .v-btn.bg-primary, .racing .v-btn-group .v-btn--active {
+  background: linear-gradient(180deg, #ffe066, var(--r-gold)) !important;
+  color: #1a1030 !important;
+  border-color: #fff0a0;
+}
+.racing .setup__actions .v-btn.bg-primary {
+  background: transparent url('./art/launch-key.webp') center/100% 100% no-repeat !important;
+  padding-inline: 32px;
+  border: 0;
+  box-shadow: none;
+}
+.racing .v-btn.bg-secondary {
+  background: linear-gradient(180deg, #7ff6ff, var(--r-cyan)) !important;
+  color: #08202a !important;
+}
+.racing .v-btn.v-btn--disabled {
+  background: #1b173a !important;
+  color: #8a84b8 !important;
+  border-style: dashed;
+  box-shadow: none;
+  opacity: 1;
+}
+.racing .v-btn-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  height: auto;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.racing .v-btn-group .v-btn { min-height: 34px; border-radius: var(--r-radius); }
+.racing :is(.v-label, .v-field, .v-field input) { color: var(--r-text); opacity: 1; }
+.racing .v-field input { caret-color: var(--r-gold); }
+.racing .v-slider-track__fill { background: var(--r-cyan) !important; }
+.racing .v-slider-thumb { color: var(--r-gold); }
+.racing :is(button, a):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+
+/* Seltenheiten (Farben wie im ArcadeStore: core/rarities.js) */
+.racing .rarity-common { --rar: #b4bccb; }
+.racing .rarity-uncommon { --rar: #5fd37f; }
+.racing .rarity-rare { --rar: #4f8dff; }
+.racing .rarity-epic { --rar: #b65cff; }
+.racing .rarity-legendary { --rar: #ffc547; }
+.racing .r-rarity { color: color-mix(in srgb, var(--rar) 70%, white); }
+
+.racing .r-item-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-radius);
+  border: 1px solid var(--r-line);
+  border-bottom: 3px solid var(--rar, var(--r-line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rar, #444) 18%, var(--r-panel)), var(--r-panel));
+  overflow: hidden;
+  color: var(--r-text);
+  text-align: left;
+}
+.racing .r-item-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.racing .r-item-card .r-item-name { padding: 4px 8px 0; font-size: 12px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.racing .r-item-card .r-item-sub { padding: 0 8px 6px; font-size: 11px; color: var(--r-muted); }
+
+@container (max-width: 700px) {
+  .racing .r-head { padding: 8px 10px; }
+}

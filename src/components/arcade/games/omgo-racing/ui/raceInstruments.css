@@ -1,0 +1,23 @@
+/* Shared fittings for the in-race instruments and the finish board. */
+.racing .race-panel,.racing .race-strip,.racing .race-key {
+  box-sizing:border-box;
+  background:transparent;
+  border:8px solid transparent;
+  border-image:url('./art/instruments/panel.png') 10 fill / 8px stretch;
+  border-radius:0;
+  box-shadow:none;
+  image-rendering:pixelated;
+}
+.racing .race-panel { padding:7px 10px; }
+.racing .race-strip { border-width:5px 9px; border-image:url('./art/instruments/annunciator.png') 8 fill / 5px 9px stretch; padding:1px 4px; }
+.racing .race-key { border:4px solid transparent; border-image:url('./art/instruments/keycap.png') 6 fill / 4px stretch; }
+.racing .race-icon { display:inline-block; flex:none; width:1.15em; height:1.15em; vertical-align:-.16em; image-rendering:pixelated; background:url('./art/instruments/symbols.png') 0 0 / 1000% 100% no-repeat; }
+.race-icon--replay { --icon:1; }.race-icon--expand { --icon:2; }.race-icon--exit { --icon:3; }.race-icon--flag { --icon:4; }.race-icon--garage { --icon:5; }.race-icon--credit { --icon:6; }.race-icon--star { --icon:7; }.race-icon--timer { --icon:8; }.race-icon--ghost { --icon:9; }
+.racing i.race-icon { background-position-x:calc(var(--icon,0) * 100% / 9); }
+.racing :is(.res__actions,.gv__pause-card) .v-btn {
+  padding-inline:12px; border:6px solid transparent; border-image:url('./art/instruments/keycap.png') 6 fill / 6px stretch;
+  border-radius:0; box-shadow:none; background:transparent!important; color:#def2e8!important;
+}
+.racing :is(.res__actions,.gv__pause-card) .v-btn.bg-primary { color:#ffdf87!important; }
+.racing :is(.res__actions,.gv__pause-card) .v-btn:hover { filter:brightness(1.25); }
+.racing :is(.res__actions,.gv__pause-card) .v-btn__content { gap:.6em; }

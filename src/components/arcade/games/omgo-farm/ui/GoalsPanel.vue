@@ -1,0 +1,138 @@
+<!-- Aufgaben: Tagesaufgaben (Credits mit Tageslimit) und einmalige Meilensteine (Arcade-Credits). -->
+<script setup>
+import { computed } from 'vue'
+import { useFarmStore } from '../meta/farmStore.js'
+import { MILESTONES, TASK_BY_TYPE, statValue, dateKey } from '../shared/goals.js'
+import { CREDITS, GAME_ID } from '../shared/config.js'
+
+const store = useFarmStore()
+const tasks = computed(() => {
+  store.rev
+  return (store.state.goals.daily?.tasks ?? []).map((t) => ({
+    ...t,
+    title: TASK_BY_TYPE[t.type]?.title(t.n) ?? t.type,
+    coins: TASK_BY_TYPE[t.type]?.coins ?? 0,
+  }))
+})
+const milestones = computed(() => {
+  store.rev
+  const s = store.state
+  return MILESTONES.map((m) => ({
+    ...m,
+    done: s.goals.done.includes(m.id),
+    value: Math.min(m.target, statValue(s, m.stat)),
+  }))
+})
+const creditsToday = computed(() => {
+  store.rev
+  const s = store.arcade.gameStats(GAME_ID)
+  return s.creditsDay === dateKey() ? (s.creditsToday ?? 0) : 0
+})
+</script>
+
+<template>
+  <div class="goals">
+    <section>
+      <h3>
+        Heute <span class="f-muted">· Tag {{ store.clock.day }}</span>
+      </h3>
+      <div v-for="(t, k) in tasks" :key="k" class="goal" :class="{ 'goal--done': t.done }">
+        <v-icon :color="t.done ? '#6fae55' : '#c9a674'">{{
+          t.done ? 'mdi-check-circle' : 'mdi-checkbox-blank-circle-outline'
+        }}</v-icon>
+        <div class="goal__info">
+          <div class="goal__title">
+            {{ t.title }} <span class="f-muted">({{ t.p }}/{{ t.n }})</span>
+          </div>
+          <div class="f-progress"><i :style="{ width: `${(t.p / t.n) * 100}%` }" /></div>
+        </div>
+        <div class="goal__reward">
+          <span class="f-coin"><i />{{ t.coins }}</span>
+          <span class="f-chip"
+            ><v-icon size="12">mdi-hexagon-multiple-outline</v-icon>{{ CREDITS.taskReward }}</span
+          >
+        </div>
+      </div>
+      <p class="f-muted goals__note">
+        Arcade-Credits aus Tagesaufgaben heute:
+        <strong>{{ creditsToday }} / {{ CREDITS.dailyCap }}</strong
+        >. Das Limit gilt pro Kalendertag – danach gibt es weiterhin Taler.
+      </p>
+    </section>
+    <section>
+      <h3>Meilensteine <span class="f-muted">· einmalig, globale Arcade-Credits</span></h3>
+      <div class="goals__grid">
+        <div
+          v-for="m in milestones"
+          :key="m.id"
+          class="goal goal--small"
+          :class="{ 'goal--done': m.done }"
+        >
+          <v-icon :color="m.done ? '#e7a93b' : '#c9b49a'">{{
+            m.done ? 'mdi-trophy' : 'mdi-trophy-outline'
+          }}</v-icon>
+          <div class="goal__info">
+            <div class="goal__title">{{ m.title }}</div>
+            <div class="f-muted goal__desc">{{ m.desc }}</div>
+            <div v-if="!m.done" class="f-progress">
+              <i :style="{ width: `${(m.value / m.target) * 100}%` }" />
+            </div>
+          </div>
+          <span class="f-chip"
+            ><v-icon size="12">mdi-hexagon-multiple-outline</v-icon>{{ m.credits }}</span
+          >
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.goals h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 800;
+}
+.goals section + section {
+  margin-top: 16px;
+}
+.goal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: #fff3da;
+  border: 1px solid var(--f-line);
+}
+.goal--done {
+  background: #f1f8e9;
+}
+.goal__info {
+  flex: 1;
+  min-width: 0;
+}
+.goal__title {
+  font-weight: 800;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.goal__desc {
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.goal__reward {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.goals__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px;
+}
+.goals__note {
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+</style>

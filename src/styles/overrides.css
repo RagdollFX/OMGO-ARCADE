@@ -1,0 +1,150 @@
+/*
+  Globale Styles: Schriften, Design-Variablen und Anpassungen an Vuetify.
+  In :root stehen nur Werte, die in mehreren Komponenten gebraucht werden (Farben, Größen, …).
+  Werte, die nur eine Komponente betreffen, stehen direkt in deren <style>.
+*/
+
+@font-face {
+  font-family: 'RobotoLight';
+  src: url('../fonts/Roboto-Light_3600417446.ttf') format('truetype');
+  font-weight: 300;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'Roboto';
+  src: url('../fonts/Roboto-Regular_960697218.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: 'RobotoBold';
+  src: url('../fonts/Roboto-Bold_2960246830.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+}
+
+:root {
+  /* Hauptfarben: zentrale Farbquelle für CSS und das Vuetify-Theme (main.js liest sie aus) */
+  --color-primary: #ffc547;
+  --color-on-primary: #000000;
+  --color-secondary: #173e81;
+  --color-on-secondary: #ffffff;
+  --color-info: #456598;
+  --color-on-info: #ffffff;
+  --color-background: #ffffff;
+  --color-surface: #ffffff;
+
+  /* Weitere Farben */
+  --color-grey: #eeeeee;
+  --color-preview-background: #eeeeee; /* Hintergrund hinter Creatives (Mockup, iFrame, Responsive-Test) */
+  --color-group-heading: var(--color-on-info);
+  --color-group-heading-background: var(--color-info);
+
+  /* Layout */
+  --size-header: 48px;
+  --size-filter-rail-width: 20px; /* eingeklappte Filterleiste */
+  --size-filter-slider-height: 48px;
+  --size-filter-drawer-width: 280px; /* aufgeklappter Kampagnenfilter */
+  --size-search-compact-height: 32px;
+
+  /* Icons */
+  --size-icon-arrow-width: 14px;
+  --size-icon-arrow-height: 13px;
+  --size-icon-action: 20px;
+
+  /* Typografie */
+  --font-size-filter-option: 12px;
+  --font-size-card-title: 13px;
+  --font-size-info-title: 14px;
+
+  /* Radien und Schatten */
+  --radius-card: 6px;
+  --shadow-card: 0 0 10px rgb(0 0 0 / 30%);
+  --shadow-dropdown: 0 0 10px rgb(0 0 0 / 20%);
+
+  /* Schriften */
+  --v-font-light: 'RobotoLight', sans-serif;
+  --v-font-bold: 'RobotoBold', sans-serif;
+}
+
+/* Hilfsklassen für Schriftschnitte */
+.filterTitle {
+  font-size: 13px;
+}
+
+.regText {
+  font-family: var(--v-font-light);
+}
+
+.boldText {
+  font-family: var(--v-font-bold);
+}
+
+html,
+body,
+.v-application {
+  font-family: var(--v-font-light);
+}
+
+/* Native Scrollleiste der Seite ausblenden: die Seite geht bis an den Rand, stattdessen
+   liegt ein grauer Balken darüber (OverlayScrollbar.vue). Ohne Leiste springt auch nichts beim Filtern. */
+html {
+  scrollbar-width: none;
+}
+
+html::-webkit-scrollbar {
+  display: none;
+}
+
+/* Sichtbarer Tastaturfokus für eigene Klickflächen (Filterleisten, Tabellenköpfe) */
+.focus-ring:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* Vuetify-Standards an das OMG-Design anpassen */
+.v-field {
+  border-radius: 25px;
+  background-color: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 12px;
+}
+
+.v-navigation-drawer,
+.v-expansion-panel,
+.v-expansion-panels {
+  background-color: rgb(var(--v-theme-surface));
+}
+
+.v-btn {
+  color: rgb(var(--v-theme-on-primary));
+}
+
+/* Zähler-Chips (Anzahl gewählter Filter): komplett gelb mit blauer Schrift
+   (Weiß auf Gelb hätte nur 1,6:1 Kontrast, Blau auf Gelb 6,5:1) */
+.v-chip.count-chip {
+  background-color: var(--color-primary) !important;
+  color: var(--color-secondary) !important;
+}
+
+.v-chip.count-chip .v-chip__underlay {
+  opacity: 0;
+}
+
+/* Zähler als hochgestelltes Badge an der oberen rechten Ecke eines Buttons.
+   Nimmt keinen Platz ein, damit sich beim Auswählen nichts verschiebt. */
+.v-chip.count-chip--badge {
+  position: absolute;
+  /* Innerhalb der Button-Fläche, da Button bzw. Topbar überstehende Teile abschneiden */
+  top: 1px;
+  right: 1px;
+  z-index: 1;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  justify-content: center;
+  font-size: 10px;
+  pointer-events: none;
+}

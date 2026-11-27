@@ -1,0 +1,58 @@
+// Farbwelt von OMGO FARM: warme Pastelltöne, je Material mehrere Abstufungen (dunkel → hell).
+// Modelle wählen Stufen über Rauschen/Lage, damit Flächen lebendig wirken, aber zusammenhängende
+// Farbflecken bleiben (gut für den Greedy Mesher und für den MagicaVoxel-Look).
+
+export const P = {
+  grass: ['#6fae55', '#7fbe5e', '#8fcb66', '#a3d672', '#b7e081'],
+  grassDark: ['#4f8f45', '#5c9d4c', '#69aa52'],
+  leafOak: ['#4d8f4a', '#5ea352', '#70b75b', '#84c867', '#9dd877'],
+  leafApple: ['#4f9248', '#61a550', '#74b95a', '#89ca66', '#a1d978'],
+  leafBirch: ['#86b84f', '#9acb5a', '#afd96a', '#c4e47d', '#d6ec92'],
+  leafCherry: ['#e98fb0', '#f3a2bf', '#f9b5cc', '#fdc8d9', '#ffdbe6'],
+  leafPine: ['#2f6f57', '#387d5f', '#438c67', '#519b70', '#62aa7a'],
+  bark: ['#5d3f2b', '#6c4a32', '#7b5539', '#8a6142'],
+  barkCherry: ['#5a3530', '#683f37', '#774a40'],
+  birch: ['#ece6d8', '#f6f1e6', '#ddd5c4'],
+  wood: ['#9a6a43', '#ad7a4e', '#c08b5b', '#d29d6b', '#e1b07f'],
+  woodDark: ['#5e4030', '#6d4a36', '#7c553d'],
+  plank: ['#c79362', '#d4a171', '#deae7f', '#b98656'],
+  stone: ['#8d8a8c', '#9e9b9c', '#b0adab', '#c3bfba', '#d3cfc8'],
+  stoneWarm: ['#a69b91', '#b6aa9e', '#c6bbae', '#d5cbbe'],
+  moss: ['#7a9e4f', '#8daf58', '#a0c063'],
+  dirt: ['#8c5d3e', '#9b6946', '#aa774f', '#b9865b'],
+  soilDry: ['#7b5036', '#87593c', '#946444', '#a0704d'],
+  soilWet: ['#4c3022', '#563727', '#613f2c', '#6d4733'],
+  sand: ['#e6d1a0', '#eedcae', '#d9c08c'],
+  path: ['#d2b88f', '#dcc49d', '#c6aa80'],
+  water: '#6cc3d1',
+  plaster: ['#f4e4c8', '#f9ecd5', '#fdf3e2'],
+  roof: ['#c8604f', '#d66f5a', '#e27f66', '#eb9174'],
+  roofSage: ['#6f9f7a', '#7fae86', '#8fbd93', '#a0cba0'],
+  roofSlate: ['#6e6470', '#7c717d', '#8a7f8a', '#998e98'],
+  barn: ['#c45a52', '#d2675d', '#de7569', '#e88577'],
+  coop: ['#f0cf86', '#f6da96', '#fae4a8'],
+  trim: '#fff8ee',
+  glass: ['#a9d8e6', '#c3e6f0', '#dff3f8'],
+  green: ['#4f9a4e', '#5fae58', '#72c062', '#8bd170'],
+  white: '#fffaf3',
+  dark: '#2a2026',
+  metal: ['#7d8590', '#949ca6', '#adb4bc'],
+  gold: ['#e7b545', '#f5cd5e', '#ffe08a'],
+  red: ['#c9433f', '#e0574f', '#f07a6a'],
+  orange: ['#e6762f', '#f28c3a', '#fba254'],
+  yellow: ['#f2c23d', '#f9d55a', '#ffe580'],
+  pink: ['#f08aa8', '#f7a3bc', '#fcbccf'],
+  purple: ['#9a7ad8', '#b096e6', '#c7b2f0'],
+  blue: ['#5f9be0', '#7cb3ee', '#9dc9f6'],
+  skin: ['#f3c29d', '#f9d2b0', '#ffe0c4'],
+  hair: ['#6b3f27', '#7d4b2f', '#8f5a38'],
+  denim: ['#4e74b0', '#5b83bf', '#6c94cc'],
+  shirt: ['#e7735f', '#f08a72', '#f7a088'],
+  straw: ['#e3c06a', '#edcd7d', '#f5da92', '#d6ad55'],
+  wool: ['#efe9e0', '#f7f2ea', '#fffcf6', '#e3dbcf'],
+  cloud: ['#eef0fb', '#f8f9ff', '#ffffff', '#e4e8f6'],
+}
+
+/** Index in eine Farbstufen-Liste aus t (0…1) */
+export const pick = (list, t) =>
+  list[Math.max(0, Math.min(list.length - 1, Math.floor(t * list.length)))]

@@ -1,0 +1,41 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+node_modules
+.DS_Store
+dist
+dist-ssr
+coverage
+*.local
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.sw?
+
+# Vite
+*.timestamp-*-*.mjs
+
+# Temporäre Dateien
+tmp/
+temp/
+*.tmp
+
+# Arcade-Accounts (SQLite-Datenbank mit Passwort-Hashes und Spielständen)
+/data/
+
+# Deploy-Paket (npm run deploy:build)
+dist-arcade-server
+/deploy/
+dist-artifact
+
+# Creative-Thumbnails für OMGO MEMORY (aus dem Creative Manager kopiert, nicht im Repository)
+public/thumbs/
+dist-pages
+
+# Kommerzielle Menü-Songs: nur lokal, nicht im (öffentlichen) Repository
+src/components/arcade/menu-music/Vigilant - Between Planets.mp3
+src/components/arcade/menu-music/Y2Mate.is*
