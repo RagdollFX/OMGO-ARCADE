@@ -1,7 +1,7 @@
 # OMGO Arcade
 
 Eigenständige Website mit dem OMGO-Arcade-Automaten und allen Spielen:
-OMGO-DASH, OMGO ZOMBIES, OMGO MEMORY, OMGO SLICE, OMGO WARFARE, OMGO RACING, OMGO PETS, OMGO FARM
+OMGO-DASH, OMGO ZOMBIES, OMGO MEMORY, OMGO SLICE, OMGO WARFARE, OMGO RACING, OMGO PETS, OMGO FARM, OMGO CRAWLER
 (und OMGO UNDERWORLD im Code).
 
 Ursprünglich Teil des Creative Managers, jetzt ein eigenes Projekt mit eigenem Repository.
@@ -64,9 +64,15 @@ Arena-Server, erreichbar über **HTTPS** (Pages läuft über HTTPS, der Browser 
    - Wert: `wss://<adresse-ohne-https>/warfare-ws`, z. B. `wss://1-2-3-4.sslip.io/warfare-ws`
 3. **Actions → GitHub Pages → Run workflow**. Danach zeigt die Seite den Login.
 
+**Ohne feste Adresse (Cloudflare-Quick-Tunnel):** Auf der Pages-Seite hat der Login ein Feld **SERVER**. Dort den
+Link aus `OMGO-Arena-online.bat` eintragen (z. B. `https://abc-def.trycloudflare.com`). Die Adresse wird im Browser
+gemerkt, hat Vorrang vor `ARENA_SERVER` und kann bei einem neuen Tunnel-Link einfach überschrieben werden (auch im
+Fenster „SERVER OFFLINE“). Einladungslinks enthalten die Adresse automatisch (`?server=…`), Eingeladene müssen
+nichts eintragen. Die Variable `ARENA_SERVER` ist dafür nicht nötig.
+
 Der Server erlaubt Anfragen von fremden Adressen (CORS) und nutzt Tokens statt Cookies, daher ist auf
-Server-Seite nichts weiter einzustellen. Ein Cloudflare-Quick-Tunnel (`OMGO-Arena-online.bat`) eignet sich dafür
-nur bedingt: Seine Adresse ändert sich bei jedem Start, die Variable müsste jedes Mal angepasst werden.
+Server-Seite nichts weiter einzustellen. Für eine feste Adresse
+(Variable `ARENA_SERVER`) eignet sich ein Quick-Tunnel nicht, weil sich seine Adresse bei jedem Start ändert.
 
 ## Deployment auf eine VM
 

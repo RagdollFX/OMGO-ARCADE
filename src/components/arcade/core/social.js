@@ -11,6 +11,7 @@
 //                     Mikrofon gibt es nur auf https:// oder localhost – im LAN über http://192.168… geht es nicht.
 import { reactive, computed, watch } from 'vue'
 import { account, authToken } from './account.js'
+import { arenaServer } from './hosting.js'
 
 export const SOCIAL_PATH = '/social-ws'
 export const MAX_GROUP = 10
@@ -81,8 +82,8 @@ let nonceSeq = 0
 const pending = new Map() // nonce → resolve
 
 function socketUrl() {
-  const env = import.meta.env?.VITE_ARENA_SERVER
-  if (env) return env.replace(/\/[^/]*$/, SOCIAL_PATH)
+  const server = arenaServer()
+  if (server) return server.replace(/\/[^/]*$/, SOCIAL_PATH)
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${SOCIAL_PATH}`
 }
 

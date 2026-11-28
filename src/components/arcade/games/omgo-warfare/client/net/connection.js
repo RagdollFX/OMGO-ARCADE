@@ -1,7 +1,7 @@
 // WebSocket-Verbindung zum Arena-Server (Lobby + Match).
 //
 // Serveradresse:
-//  1. VITE_ARENA_SERVER (z. B. wss://arena.firma.de/warfare-ws) – für einen späteren zentralen Server
+//  1. eigene Server-Adresse (core/hosting.js: VITE_ARENA_SERVER oder auf GitHub Pages im Login eingetragen)
 //  2. sonst dieselbe Adresse wie die Seite: ws(s)://<host>/warfare-ws
 //     Im Entwicklungsmodus leitet Vite diesen Pfad an den lokalen Arena-Server weiter (vite.config.js).
 //     Wer die App über http://192.168.x.y:5173 öffnet, verbindet sich also automatisch mit diesem Rechner.
@@ -9,13 +9,14 @@ import { reactive } from 'vue'
 import { NET } from '../../shared/config.js'
 import { toView } from '../../shared/protocol.js'
 import { authToken, isGuest } from '../../../../core/account.js'
+import { arenaServer, CAN_CHOOSE_SERVER } from '../../../../core/hosting.js'
 
 const TOKEN_KEY = 'omg-warfare-token'
 
 export function serverUrl(path = NET.path) {
-  const env = import.meta.env?.VITE_ARENA_SERVER
-  // VITE_ARENA_SERVER zeigt auf den Warfare-Pfad; andere Spiele (OMGO RACING) tauschen nur den Pfad
-  if (env) return path === NET.path ? env : env.replace(/\/[^/]*$/, path)
+  const server = arenaServer()
+  // Die Server-Adresse zeigt auf den Warfare-Pfad; andere Spiele (OMGO RACING) tauschen nur den Pfad
+  if (server) return path === NET.path ? server : server.replace(/\/[^/]*$/, path)
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   return `${proto}://${location.host}${path}`
 }
@@ -25,6 +26,9 @@ export function inviteLink(code, lanAddresses = [], game = 'warfare') {
   const url = new URL(location.href)
   url.hash = `${game}?lobby=${code}`
   url.search = ''
+  // GitHub Pages: Server-Adresse mitschicken, damit Eingeladene sie nicht selbst eintragen müssen
+  const server = CAN_CHOOSE_SERVER ? arenaServer() : ''
+  if (server) url.searchParams.set('server', new URL(server).host)
   const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)
   if (local && lanAddresses.length) url.hostname = lanAddresses[0]
   return { url: url.toString(), local: local && !lanAddresses.length }

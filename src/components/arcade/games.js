@@ -23,6 +23,7 @@ import omgoPetsIcon from './games/omgo-pets/icon.png'
 import omgoFarmIcon from './games/omgo-farm/icon.png'
 import omgoUnderworldIcon from './games/omgo-underworld/icon.png'
 import omgoSliceIcon from './games/omgo-slice/icon.png'
+import omgoCrawlerIcon from './games/omgo-crawler/icon-crawler.png'
 
 function readNumber(key) {
   try {
@@ -111,5 +112,15 @@ export const games = [
     highscore: () => useArcadeStore().gameStats('omgo-farm').bestDay ?? 0,
     unit: 'DAYS',
     minHeight: 620,
+  },
+  {
+    // First-Person-Dungeon-Slayer im Pixel-Look: Gegner mit abtrennbaren Körperteilen, viel Blut, Ebene um Ebene
+    // tiefer (alle 5 Ebenen ein Boss). Rekord im Arcade-Account, Credits nach jedem Run (gedeckelt).
+    id: 'omgo-crawler',
+    title: 'OMGO CRAWLER',
+    icon: omgoCrawlerIcon,
+    component: defineAsyncComponent(() => import('./games/omgo-crawler/OmgoCrawler.vue')),
+    highscore: () => readNumber('omg-crawler-best'),
+    unit: 'PTS',
   },
 ]

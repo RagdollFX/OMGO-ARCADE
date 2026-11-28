@@ -1,0 +1,194 @@
+// OMGO CRAWLER: alle Geräusche werden mit WebAudio erzeugt (keine Audiodateien).
+export function createAudio() {
+  let ctx = null
+  let master = null
+  let noise = null
+
+  function ensure() {
+    if (ctx) return ctx.state === 'suspended' ? (ctx.resume(), ctx) : ctx
+    const AC = globalThis.AudioContext || globalThis.webkitAudioContext
+    if (!AC) return null
+    ctx = new AC()
+    master = ctx.createGain()
+    master.gain.value = 0.45
+    master.connect(ctx.destination)
+    noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+    const data = noise.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    return ctx
+  }
+
+  function burst({ duration = 0.2, volume = 0.5, type = 'lowpass', freq = 1200, endFreq = freq, q = 0.7, delay = 0, pan = 0 }) {
+    if (!ensure()) return
+    const t = ctx.currentTime + delay
+    const src = ctx.createBufferSource()
+    src.buffer = noise
+    src.loop = true
+    src.playbackRate.value = 0.8 + Math.random() * 0.4
+    const filter = ctx.createBiquadFilter()
+    filter.type = type
+    filter.frequency.setValueAtTime(freq, t)
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), t + duration)
+    filter.Q.value = q
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(volume, t)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration)
+    let out = gain
+    if (pan && ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner()
+      p.pan.value = Math.max(-1, Math.min(1, pan))
+      gain.connect(p)
+      out = p
+    }
+    src.connect(filter).connect(gain)
+    out.connect(master)
+    src.start(t, Math.random() * 0.5, duration + 0.05)
+  }
+
+  function tone({ freq = 200, endFreq = freq, duration = 0.2, volume = 0.3, type = 'sine', delay = 0 }) {
+    if (!ensure()) return
+    const t = ctx.currentTime + delay
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.setValueAtTime(freq, t)
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + duration)
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(volume, t)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration)
+    osc.connect(gain).connect(master)
+    osc.start(t)
+    osc.stop(t + duration + 0.05)
+  }
+
+  return {
+    unlock: () => ensure(),
+    shotgun() {
+      burst({ duration: 0.35, volume: 0.9, freq: 2600, endFreq: 300 })
+      tone({ freq: 120, endFreq: 40, duration: 0.25, volume: 0.6, type: 'triangle' })
+      burst({ duration: 0.12, volume: 0.25, type: 'highpass', freq: 3000, delay: 0.42 })
+      burst({ duration: 0.1, volume: 0.25, type: 'highpass', freq: 2200, delay: 0.55 })
+    },
+    nail() {
+      burst({ duration: 0.06, volume: 0.35, type: 'bandpass', freq: 2500, q: 2 })
+      tone({ freq: 900, endFreq: 300, duration: 0.05, volume: 0.12, type: 'square' })
+    },
+    swing() {
+      burst({ duration: 0.22, volume: 0.35, type: 'bandpass', freq: 500, endFreq: 1800, q: 1.4 })
+    },
+    chop() {
+      tone({ freq: 140, endFreq: 50, duration: 0.18, volume: 0.6, type: 'triangle' })
+      burst({ duration: 0.25, volume: 0.6, freq: 900, endFreq: 150 })
+    },
+    /** Luftzug eines Nahkampfschlags – schwere Waffen tiefer und länger */
+    whoosh(weight = 1, power = false) {
+      const w = Math.min(2.5, weight) * (power ? 1.3 : 1)
+      burst({ duration: 0.18 + w * 0.08, volume: 0.3 + w * 0.12, type: 'bandpass', freq: 1300 / (0.6 + w * 0.5), endFreq: 300 / (0.6 + w * 0.4), q: 1.2 })
+      burst({ duration: 0.12, volume: 0.15, type: 'highpass', freq: 2600, delay: 0.03 })
+    },
+    /** Ausholen mit Anspannung (aufgeladener Schlag): ansteigendes Brummen */
+    charge(k = 1) {
+      tone({ freq: 70 + k * 40, endFreq: 110 + k * 90, duration: 0.25, volume: 0.08 + k * 0.08, type: 'sawtooth' })
+    },
+    /** Einschlag mit Wucht: kind cut | blunt | pierce, weight ~0.7…2.3 */
+    impact(kind = 'cut', weight = 1, kill = false) {
+      const w = Math.min(2.5, weight)
+      // dumpfer Körperschlag (für alle)
+      tone({ freq: 95 / (0.7 + w * 0.3), endFreq: 32, duration: 0.18 + w * 0.08, volume: 0.55 + w * 0.15, type: 'sine' })
+      burst({ duration: 0.12 + w * 0.05, volume: 0.5, freq: 600, endFreq: 90, q: 2 })
+      if (kind === 'cut') {
+        burst({ duration: 0.09, volume: 0.45, type: 'highpass', freq: 3200 }) // Klinge
+        burst({ duration: 0.28, volume: 0.5, type: 'bandpass', freq: 900, endFreq: 260, q: 5, delay: 0.02 }) // nasses Reißen
+      } else if (kind === 'blunt') {
+        // Knochen knacken: kurze, harte Klicks
+        for (let i = 0; i < 3 + Math.round(w); i++) burst({ duration: 0.03, volume: 0.45, type: 'bandpass', freq: 1800 + Math.random() * 1400, q: 7, delay: 0.01 + i * 0.022 })
+        tone({ freq: 55, endFreq: 28, duration: 0.3, volume: 0.5, type: 'triangle' })
+      } else {
+        burst({ duration: 0.2, volume: 0.5, type: 'bandpass', freq: 500, endFreq: 1400, q: 6 }) // Stich, Schmatzen
+      }
+      if (kill) burst({ duration: 0.45, volume: 0.4, freq: 700, endFreq: 120, q: 3, delay: 0.05 })
+    },
+    splat(volume = 0.5) {
+      burst({ duration: 0.18 + Math.random() * 0.15, volume, freq: 700 + Math.random() * 500, endFreq: 120, q: 3 })
+    },
+    sever() {
+      burst({ duration: 0.3, volume: 0.6, type: 'bandpass', freq: 400, endFreq: 120, q: 4 })
+      tone({ freq: 90, endFreq: 40, duration: 0.2, volume: 0.4, type: 'sawtooth' })
+      burst({ duration: 0.4, volume: 0.35, freq: 1200, endFreq: 200, delay: 0.05 })
+    },
+    explode() {
+      burst({ duration: 0.6, volume: 0.9, freq: 900, endFreq: 60, q: 2 })
+      tone({ freq: 80, endFreq: 25, duration: 0.5, volume: 0.7, type: 'triangle' })
+      for (let i = 0; i < 4; i++) burst({ duration: 0.15, volume: 0.35, freq: 600 + i * 200, endFreq: 100, q: 4, delay: 0.1 + i * 0.07 })
+    },
+    wall() {
+      burst({ duration: 0.05, volume: 0.15, type: 'highpass', freq: 1800 })
+    },
+    growl(pan = 0, pitch = 1) {
+      if (!ensure()) return
+      const t = ctx.currentTime
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(70 * pitch, t)
+      osc.frequency.linearRampToValueAtTime(48 * pitch, t + 0.6)
+      const lfo = ctx.createOscillator()
+      lfo.frequency.value = 22
+      const lfoGain = ctx.createGain()
+      lfoGain.gain.value = 18
+      lfo.connect(lfoGain).connect(osc.frequency)
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'lowpass'
+      filter.frequency.value = 600
+      const gain = ctx.createGain()
+      gain.gain.setValueAtTime(0.0001, t)
+      gain.gain.exponentialRampToValueAtTime(0.18, t + 0.08)
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65)
+      const p = ctx.createStereoPanner ? ctx.createStereoPanner() : null
+      osc.connect(filter).connect(gain)
+      if (p) {
+        p.pan.value = Math.max(-1, Math.min(1, pan))
+        gain.connect(p).connect(master)
+      } else gain.connect(master)
+      osc.start(t)
+      lfo.start(t)
+      osc.stop(t + 0.7)
+      lfo.stop(t + 0.7)
+    },
+    spit() {
+      burst({ duration: 0.25, volume: 0.35, type: 'bandpass', freq: 300, endFreq: 900, q: 6 })
+    },
+    hurt() {
+      tone({ freq: 180, endFreq: 70, duration: 0.25, volume: 0.45, type: 'square' })
+      burst({ duration: 0.15, volume: 0.35, freq: 800, endFreq: 200 })
+    },
+    pickup() {
+      tone({ freq: 520, endFreq: 880, duration: 0.12, volume: 0.2, type: 'square' })
+      tone({ freq: 880, endFreq: 1320, duration: 0.1, volume: 0.15, type: 'square', delay: 0.08 })
+    },
+    glob() {
+      tone({ freq: 300, endFreq: 600, duration: 0.1, volume: 0.18, type: 'sine' })
+      burst({ duration: 0.08, volume: 0.15, freq: 900, endFreq: 300, q: 4 })
+    },
+    empty() {
+      tone({ freq: 1400, endFreq: 1200, duration: 0.03, volume: 0.15, type: 'square' })
+    },
+    dash() {
+      burst({ duration: 0.25, volume: 0.3, type: 'bandpass', freq: 300, endFreq: 1400, q: 1 })
+    },
+    portal() {
+      tone({ freq: 60, endFreq: 240, duration: 1.2, volume: 0.4, type: 'sawtooth' })
+      burst({ duration: 1.2, volume: 0.4, freq: 200, endFreq: 3000, q: 1 })
+    },
+    open() {
+      tone({ freq: 110, endFreq: 55, duration: 0.9, volume: 0.35, type: 'sawtooth' })
+      tone({ freq: 165, endFreq: 82, duration: 0.9, volume: 0.25, type: 'sawtooth' })
+    },
+    death() {
+      tone({ freq: 200, endFreq: 30, duration: 1.4, volume: 0.5, type: 'sawtooth' })
+      burst({ duration: 0.8, volume: 0.5, freq: 600, endFreq: 60 })
+    },
+    dispose() {
+      ctx?.close().catch(() => {})
+      ctx = null
+    },
+  }
+}

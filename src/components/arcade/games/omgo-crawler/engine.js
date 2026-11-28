@@ -1,0 +1,1755 @@
+// OMGO CRAWLER: Spielschleife – verbindet Welt, Gegner, Physik (Ragdolls, Softbodies, Stoff, Blut-Flüssigkeit),
+// Ego-Waffen, Licht und Nachbearbeitung.
+import * as THREE from 'three'
+import { AMMO_DROP_CHANCE, AMMO_MAX, DEFAULT_MELEE, EXIT_RATIO, MELEE, OVERKILL, PICKUPS, PLAYER, SCORE, START_AMMO, SWING, TILE, WALL_H, weaponSet } from './config.js'
+import { bfs, castRay, generateDungeon, isWall, lineOfSight, moveCircle } from './dungeon.js'
+import { createMaterialSet, disposePbrTextures, sharedUniforms } from './pbr.js'
+import { buildWorld, preloadWorld, disposeWorldLibrary } from './world.js'
+import { animateEnemy, armCount, blowOff, createEnemy, cutPart, detachToScene, disposeEnemy, disposeEnemyTemplates, emitterWorld, enemyTemplate, hitMeshes, legCount, woundPart } from './enemies.js'
+import { createPhysics } from './physics.js'
+import { hitReact } from './bodyphysics.js'
+import { createFragments, organModels } from './fragments.js'
+import { createSoftPieces } from './softpieces.js'
+import { createBlood } from './blood.js'
+import { createCloth, disposeClothMaterials } from './cloth.js'
+import { createLife, disposeCritterAssets } from './life.js'
+import { createPost } from './post.js'
+import { createViewmodel, MELEE_SWEEP, strikeCurve } from './viewmodel.js'
+import { createAudio } from './audio.js'
+import { cloneModel } from './voxels.js'
+import { rat } from './models/world.js'
+
+const MAX_CORPSES = 26
+const TORCH_LIGHTS = 6
+const SHADOW_LIGHTS = 2
+const LIMB_LABEL = { head: 'KOPF', armUL: 'ARM', armUR: 'ARM', armLL: 'UNTERARM', armLR: 'UNTERARM', legUL: 'BEIN', legUR: 'BEIN', legLL: 'UNTERSCHENKEL', legLR: 'UNTERSCHENKEL', chest: 'OBERKÖRPER', pelvis: 'BECKEN' }
+
+export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = () => DEFAULT_MELEE, best = { score: 0, floor: 0 } } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.15
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  let resScale = Math.min(1, window.devicePixelRatio || 1)
+  renderer.setPixelRatio(resScale)
+
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x030204)
+  scene.fog = new THREE.FogExp2(0x050307, 0.028)
+  const camera = new THREE.PerspectiveCamera(76, 16 / 9, 0.04, 60)
+  camera.rotation.order = 'YXZ'
+  scene.add(camera)
+
+  const mats = createMaterialSet()
+  // dunkle, warme Umgebung für die PBR-Spiegelungen
+  {
+    const env = new THREE.Scene()
+    env.background = new THREE.Color(0x0a0608)
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.32, 0.22) }))
+    glow.position.set(4, 2, 0)
+    env.add(glow)
+    const pm = new THREE.PMREMGenerator(renderer)
+    scene.environment = pm.fromScene(env, 0.05).texture
+    scene.environmentIntensity = 0.25
+    pm.dispose()
+    glow.geometry.dispose()
+    glow.material.dispose()
+  }
+
+  // ---------- Licht ----------
+  scene.add(new THREE.HemisphereLight(0x85bbef, 0x48282b, 2.05))
+  const lantern = new THREE.PointLight(0x40bfff, 3.8, 9, 1.2)
+  scene.add(lantern)
+  const flashlight = new THREE.SpotLight(0xffeed1, 7.5, 22, 0.46, 0.74, 1.45)
+  flashlight.position.set(0.18, -0.15, -0.1)
+  flashlight.target.position.set(0, 0, -8)
+  camera.add(flashlight, flashlight.target)
+  const torchLights = Array.from({ length: TORCH_LIGHTS }, (_, i) => {
+    const l = new THREE.PointLight(0xff8a3a, 0, 12, 1.3)
+    if (i < SHADOW_LIGHTS) {
+      l.castShadow = true
+      l.shadow.mapSize.set(512, 512)
+      l.shadow.camera.near = 0.08
+      l.shadow.camera.far = 11
+      l.shadow.bias = -0.002
+      l.shadow.normalBias = 0.02
+      l.shadow.radius = 3
+    }
+    scene.add(l)
+    return l
+  })
+  const exitLight = new THREE.PointLight(0xff2a14, 0, 9, 1.4)
+  scene.add(exitLight)
+  const muzzleLight = new THREE.PointLight(0xffc070, 0, 9, 1.6)
+  scene.add(muzzleLight)
+
+  // ---------- Systeme ----------
+  const audio = createAudio()
+  let dungeon = null
+  const getDungeon = () => dungeon
+  const physics = createPhysics()
+  const fragments = createFragments(scene)
+  const organs = organModels()
+  const blood = createBlood(scene)
+  const cloth = createCloth(scene, { getDungeon })
+  const tmpV = new THREE.Vector3()
+  const tmpV2 = new THREE.Vector3()
+  const pieces = createSoftPieces(scene, mats, {
+    getDungeon,
+    onBleed: (w, k) => {
+      if (Math.random() < k * 0.6) blood.spray(tmpV.set(w[0], w[1], w[2]), tmpV2.set(0, -0.3, 0), 1, 0.6, 0.6)
+    },
+    onImpact: (c, speed) => {
+      blood.spray(tmpV.set(c[0], Math.max(0.05, c[1]), c[2]), tmpV2.set(0, 1, 0), Math.min(25, Math.round(speed * 3)), 1.8, 0.8)
+      audio.splat(Math.min(0.6, speed * 0.06))
+    },
+  })
+  const life = createLife(scene, mats, {
+    getDungeon,
+    onCritterDeath: (c, pos, dir) => {
+      blood.spray(pos, dir, 40, 3, 0.6)
+      blood.mist(pos, dir, 0.6)
+      audio.splat(0.5)
+      if (c.kind === 'rat') pieces.add({ model: cloneModel(rat()), scale: 1 / 80, matrix: c.root.matrixWorld.clone(), velocity: dir.clone().multiplyScalar(4).add(new THREE.Vector3(0, 2, 0)), angular: new THREE.Vector3(5, 3, 2), stiffness: 2.5 })
+      addFeed('UNGEZIEFER +5', '#c8b8b8')
+      run.score += 5
+    },
+  })
+  const viewmodel = createViewmodel(mats)
+  const post = createPost(renderer, scene, camera, viewmodel.scene, viewmodel.camera)
+
+  // ---------- Zustand ----------
+  const keys = new Set()
+  let firing = false
+  let mode = 'loading' // loading | title | play | paused | dead | fade
+  let seed = (Math.random() * 1e9) >>> 0
+  let world = null
+  let enemies = []
+  let flow = null
+  let flowTimer = 0
+  let lightTimer = 0
+  let time = 0
+  let hudTimer = 0
+  let fadeT = 0
+  let fadeLoaded = false
+  let growlBudget = 0
+  let kick = 0
+  let kickVelocity = 0
+  let shake = 0
+  let hurtFlash = 0
+  let hurtDir = null
+  let message = null
+  const feed = []
+  let result = null
+  let deathT = 0
+  let lookDX = 0
+  let lookDY = 0
+  let hudBoss = null
+  const projectiles = []
+  const globs = []
+  let crates = []
+  let fogLights = []
+  const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, hp: PLAYER.hp, dashT: 0, dashCd: 0 }
+  // Waffen des Runs: Slot 1 = Nahkampfwaffe aus dem Loadout
+  let meleeId = MELEE[getLoadout()] ? getLoadout() : DEFAULT_MELEE
+  let WEAPONS = weaponSet(meleeId)
+  const weapon = { cur: 0, owned: new Set([meleeId, 'shotgun']), ammo: { ...START_AMMO }, nextFire: 0, blood: 0 }
+  let run = null
+  let stride = 0
+  let gait = 0
+  let travelSpeed = 0
+  let lateralSpeed = 0
+  let impactTime = 0
+  let slideBlend = 0
+  let sprintBlend = 0
+  let turnLean = 0
+  let sprinting = false
+  let slideTime = 0
+
+  const capacity = { shotgun: 2, nailgun: 24 }
+  const loaded = { ...capacity }
+  let reloadRemaining = 0
+
+  function newRun() {
+    Object.assign(loaded, capacity)
+    reloadRemaining = 0
+    resetMelee()
+    weapon.nextFire = 0
+    meleeId = MELEE[getLoadout()] ? getLoadout() : DEFAULT_MELEE
+    WEAPONS = weaponSet(meleeId)
+    run = { floor: 1, score: 0, kills: 0, severs: 0, decaps: 0, explodes: 0, time: 0, killedFloor: 0, totalFloor: 0 }
+    flashlight.visible = true
+    player.hp = PLAYER.hp
+    weapon.cur = 0
+    weapon.owned = new Set([meleeId, 'shotgun'])
+    weapon.ammo = { ...START_AMMO }
+    weapon.blood = 0
+    viewmodel.setMelee(meleeId)
+    viewmodel.setWeapon('melee')
+    result = null
+    feed.length = 0
+  }
+
+  const say = (text, duration = 2.2) => (message = { text, until: time + duration })
+  function addFeed(text, color = '#ff4a4a') {
+    feed.unshift({ text, color, until: time + 2.6, id: Math.random() })
+    if (feed.length > 6) feed.length = 6
+  }
+
+  // ---------- Ebene ----------
+  function clearFloor() {
+    for (const e of enemies) {
+      for (const r of e.rags) cloth.remove(r)
+      disposeEnemy(e)
+    }
+    enemies = []
+    physics.clear()
+    pieces.clear()
+    fragments.clear()
+    cloth.clear()
+    blood.clear()
+    life.clear()
+    for (const p of projectiles) p.mesh.removeFromParent()
+    projectiles.length = 0
+    for (const g of globs) g.mesh.removeFromParent()
+    globs.length = 0
+    for (const c of crates) c.mesh.removeFromParent()
+    crates = []
+    world?.dispose()
+    world = null
+  }
+
+  const crateGeo = new THREE.BoxGeometry(0.42, 0.42, 0.42)
+  const crateMats = {
+    health: new THREE.MeshStandardMaterial({ color: 0xd8d2c6, roughness: 0.6, emissive: 0x3a0004 }),
+    shells: new THREE.MeshStandardMaterial({ color: 0x8a1a14, roughness: 0.5, emissive: 0x200402 }),
+    nails: new THREE.MeshStandardMaterial({ color: 0x4a5562, metalness: 0.7, roughness: 0.35, emissive: 0x101010 }),
+    nailgun: new THREE.MeshStandardMaterial({ color: 0xe2b21c, metalness: 0.4, roughness: 0.4, emissive: 0x3a2a00 }),
+  }
+  const crossGeo = new THREE.BoxGeometry(0.44, 0.1, 0.12)
+  const crossMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.1, 0.1) })
+  function makeCrate(type, x, z) {
+    const mesh = new THREE.Mesh(crateGeo, crateMats[type])
+    mesh.castShadow = true
+    if (type === 'health') {
+      const a = new THREE.Mesh(crossGeo, crossMat)
+      const b = a.clone()
+      b.rotation.y = Math.PI / 2
+      const c = a.clone()
+      c.rotation.z = Math.PI / 2
+      mesh.add(a, b, c)
+    }
+    mesh.position.set(x, 0.4, z)
+    scene.add(mesh)
+    return { type, mesh, x, z, taken: false }
+  }
+
+  function spawnEnemy(s) {
+    const e = createEnemy(s.type, mats)
+    e.x = (s.x + 0.3 + Math.random() * 0.4) * TILE
+    e.z = (s.y + 0.3 + Math.random() * 0.4) * TILE
+    e.yaw = Math.random() * Math.PI * 2
+    e.root.position.set(e.x, 0, e.z)
+    e.root.rotation.y = e.yaw
+    scene.add(e.root)
+    e.root.updateWorldMatrix(true, true)
+    // Lumpen vorne und hinten am Becken
+    const pelvis = e.parts.pelvis
+    const sc = e.def.scale
+    for (const side of [1, -1]) {
+      const local = (u, out) => out.set((u - 0.5) * 0.26 * sc, -0.06 * sc, side * 0.13 * sc).applyMatrix4(pelvis.pivot.matrixWorld)
+      const rag = cloth.rag({
+        width: 0.26 * sc,
+        length: (side > 0 ? 0.36 : 0.3) * sc,
+        anchor: (u, out) => local(u, out),
+        start: (u, down) => local(u, new THREE.Vector3()).add(new THREE.Vector3(0, -down, 0)),
+      })
+      e.rags.push(rag)
+    }
+    enemies.push(e)
+    return e
+  }
+
+  function loadFloor(n) {
+    clearFloor()
+    dungeon = generateDungeon(seed, n)
+    physics.setLevel(dungeon)
+    blood.setLevel(dungeon, TILE, WALL_H)
+    world = buildWorld(dungeon, mats, { cloth, seed })
+    scene.add(world.group)
+    life.setFlames(world.flames)
+    life.spawnCritters(world.critterSpots, seed + n)
+    crates = dungeon.pickups.map((p) => makeCrate(p.type, (p.x + 0.5) * TILE, (p.y + 0.5) * TILE))
+    for (const s of dungeon.enemies) spawnEnemy(s)
+    run.killedFloor = 0
+    run.totalFloor = enemies.length
+    flow = new Int16Array(dungeon.w * dungeon.h)
+    player.x = (dungeon.start.x + 0.5) * TILE
+    player.z = (dungeon.start.y + 0.5) * TILE
+    player.vx = player.vz = 0
+    player.dashT = player.dashCd = slideTime = slideBlend = sprintBlend = turnLean = stride = 0
+    sprinting = false
+    gait = travelSpeed = lateralSpeed = impactTime = shake = 0
+    viewmodel.resetMotion()
+    post.resetHistory()
+    let bestYaw = 0
+    let bestLen = -1
+    for (let i = 0; i < 16; i++) {
+      const yaw = (i / 16) * Math.PI * 2
+      const len = castRay(dungeon, player.x, player.z, -Math.sin(yaw), -Math.cos(yaw), 40)
+      if (len > bestLen) (bestLen = len), (bestYaw = yaw)
+    }
+    player.yaw = bestYaw
+    player.pitch = 0
+    kick = kickVelocity = 0
+    exitLight.position.set(world.exit.x, 1.4, world.exit.z)
+    world.exit.setOpen(false)
+    lightTimer = 0
+    flowTimer = 0
+    say(n % 5 === 0 ? `EBENE ${n} – DER SCHLÄCHTER WARTET` : `EBENE ${n}`)
+    emitHud(true)
+  }
+
+  // ---------- Treffer ----------
+  const raycaster = new THREE.Raycaster()
+  const overkill = new Set()
+  const up = new THREE.Vector3(0, 1, 0)
+
+  function hittables() {
+    const list = []
+    for (const e of enemies) if (!e.removed) hitMeshes(e, list)
+    for (const m of life.hittables) list.push(m)
+    for (const p of pieces.pieces) for (const m of p.meshes) ((m.mesh.userData.piece = p), list.push(m.mesh))
+    return list
+  }
+
+  function spawnPieces(e, list, dir, power = 1, quiet = false) {
+    for (const pc of list) {
+      fragments.burst(pc, dir, power)
+      if (e.ragdoll) for (const n of pc.parts) physics.detach(e.ragdoll, n)
+      if (pc.parts.includes('pelvis')) for (const r of e.rags) cloth.release(r)
+      if (quiet) continue
+      run.severs++
+      const main = pc.parts[0]
+      if (main === 'head' || pc.parts.includes('head')) {
+        run.decaps++
+        run.score += SCORE.decap
+        addFeed(`ENTHAUPTET +${SCORE.decap}`, '#ff2a2a')
+      } else {
+        run.score += SCORE.sever
+        addFeed(`${LIMB_LABEL[main] ?? 'TEIL'} AB +${SCORE.sever}`, '#ff7a4a')
+      }
+      audio.sever()
+    }
+  }
+
+  function bleedWound(e, partName, point, dir, strength = 0.4) {
+    const part = e.parts[partName]
+    if (!part || part.severed) return
+    const local = part.pivot.worldToLocal(point.clone())
+    const q = new THREE.Quaternion()
+    part.pivot.getWorldQuaternion(q)
+    const d = dir.clone().negate().add(new THREE.Vector3(0, -0.4, 0)).normalize().applyQuaternion(q.invert())
+    e.emitters.push({ part: partName, local, dir: d, t: 0, duration: 2 + Math.random() * 2, strength })
+    if (e.emitters.length > 14) e.emitters.splice(0, e.emitters.length - 14)
+  }
+
+  function hitEnemy(e, partName, dmg, dir, point, w, cutNormal) {
+    if (e.removed) return
+    const kind = w.melee ? w.kind : 'bullet'
+    if (e.ragdoll) {
+      e.ragdoll = physics.wake(e.ragdoll)
+      physics.impulse(e.ragdoll, partName, dir, w.melee ? 5 * (w.weight ?? 1) : 1.5 + dmg * 0.06, point)
+    }
+    if (e.alive) e.state = 'chase'
+    // physikalische Treffer-Reaktion: Kraftstoß am Trefferpunkt (Drehmoment durch die Kette, Gleichgewicht)
+    if (e.alive) hitReact(e, partName, point, dir, w.melee ? 2.4 * (w.weight ?? 1) : 0.35 + dmg * 0.035)
+    const res = woundPart(e, partName, point, dir, kind, dmg, w.limbMult, cutNormal)
+    // Blut: Austritt nach hinten, Rückspritzer, Nebel
+    blood.spray(point, dir, Math.round(10 + dmg * 0.9), 3.6, 0.35)
+    blood.spray(point, tmpV.copy(dir).negate().add(up).normalize(), Math.round(5 + dmg * 0.3), 2.2, 0.55)
+    if (dmg > 20) blood.mist(point, dir, dmg / 40)
+    bleedWound(e, partName, point, dir, w.melee ? 0.9 : 0.4)
+    audio.splat(0.3 + Math.min(0.4, dmg / 100))
+    if (res.crushed) {
+      // Schädel zerschmettert: Stück zerstäubt, viel Blut, Hirnmasse
+      spawnPieces(e, res.severed, dir, 2.6, true)
+      run.decaps++
+      run.score += SCORE.decap
+      addFeed(`SCHÄDEL ZERTRÜMMERT +${SCORE.decap}`, '#ff2a2a')
+      blood.spray(point, tmpV.copy(dir).add(up).normalize(), 60, 4.5, 0.6)
+      blood.mist(point, dir, 2)
+    } else if (res.severed.length) spawnPieces(e, res.severed, dir, w.melee ? 1.2 + 0.25 * (w.weight ?? 1) : 1)
+    e.frameDamage += dmg
+    if (w.melee) e.frameMelee = Math.max(e.frameMelee ?? 0, melee.power ? 1.15 : 2.1)
+    e.lastDir.copy(dir)
+    e.lastPart = partName
+    e.lastPoint = point.clone()
+    e.lastCut = cutNormal
+    overkill.add(e)
+    if (e.alive) {
+      e.hp -= res.bodyDamage
+      const headGone = e.parts.head.severed
+      if (headGone || e.hp <= 0) kill(e, dir, w, partName, point, cutNormal)
+    }
+  }
+
+  function kill(e, dir, w, partName, point, cutNormal) {
+    if (!e.alive) return
+    e.alive = false
+    e.attackT = -1
+    e.corpseAt = time
+    run.kills++
+    run.killedFloor++
+    const points = e.def.boss ? SCORE.kill * 15 : SCORE.kill
+    run.score += points
+    addFeed(e.def.boss ? `${e.def.name} BESIEGT +${points}` : `KILL +${points}`, '#ffd84a')
+    // tödlicher Axthieb in den Rumpf: durchtrennt ihn entlang der Klinge
+    if (w?.melee && w.kind === 'cut' && cutNormal && (partName === 'chest' || partName === 'pelvis') && Math.random() < 0.45 + 0.12 * (w.weight ?? 1)) {
+      const list = cutPart(e, partName, point, cutNormal)
+      spawnPieces(e, list, dir, 1.2)
+      blood.spray(point, cutNormal, 80, 3.2, 0.5)
+      blood.mist(point, dir, 1.5)
+    }
+    detachToScene(e, scene)
+    // Tote sacken zusammen statt wegzufliegen: kaum Startschwung, nur ein leichter Stoß in Trefferrichtung
+    const vel = e.vel.clone().multiplyScalar(0.4).add(dir.clone().setY(0).multiplyScalar(w?.melee ? 0.5 + 0.25 * (w.weight ?? 1) : 0.6))
+    e.ragdoll = physics.createRagdoll(e, e.parts, vel)
+    if (partName) physics.impulse(e.ragdoll, partName, dir, w?.melee ? 5 * (w.weight ?? 1) : 4, point)
+    e.poolT = 0
+    // Belohnung
+    const globsN = w?.melee ? 2 : Math.random() < 0.3 ? 1 : 0
+    for (let i = 0; i < globsN + (e.def.boss ? 8 : 0); i++) spawnGlob(e.x, 1, e.z)
+    if (Math.random() < AMMO_DROP_CHANCE) crates.push(makeCrate(weapon.owned.has('nailgun') && Math.random() < 0.5 ? 'nails' : 'shells', e.x, e.z))
+    checkExit()
+    const corpses = enemies.filter((c) => !c.alive && !c.removed)
+    if (corpses.length > MAX_CORPSES) removeEnemy(corpses.sort((a, b) => a.corpseAt - b.corpseAt)[0])
+  }
+
+  function removeEnemy(e) {
+    e.removed = true
+    physics.removeRagdoll(e.ragdoll)
+    for (const r of e.rags) cloth.remove(r)
+    disposeEnemy(e)
+  }
+
+  function explode(e, dir) {
+    if (e.removed) return
+    if (e.alive) {
+      e.alive = false
+      run.kills++
+      run.killedFloor++
+      run.score += SCORE.kill
+      checkExit()
+    }
+    if (e.ragdoll) e.ragdoll = physics.wake(e.ragdoll)
+    const center = new THREE.Vector3()
+    const ch = e.parts.chest
+    if (!ch.severed) ch.pivot.getWorldPosition(center)
+    else e.parts.pelvis.pivot.getWorldPosition(center)
+    const all = []
+    for (const n of ['head', 'armLL', 'armLR', 'armUL', 'armUR', 'legLL', 'legLR', 'legUL', 'legUR']) all.push(...blowOff(e, n))
+    // Rumpf in Stücke
+    for (const n of ['chest', 'pelvis']) {
+      if (e.parts[n].severed) continue
+      const nrm = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize()
+      e.parts[n].pivot.getWorldPosition(tmpV)
+      all.push(...cutPart(e, n, tmpV.clone(), nrm))
+      all.push(...blowOff(e, n))
+    }
+    // Einzelteile zählen nicht extra – es zählt "ZERFETZT"
+    spawnPieces(e, all, dir, 2.2, true)
+    for (const [i, model] of organs.entries()) {
+      const side = i ? 1 : -1
+      const matrix = new THREE.Matrix4().makeTranslation(center.x + side * 0.09, Math.max(0.22, center.y), center.z)
+      const velocity = new THREE.Vector3(side * 2, 2.5 + Math.random(), Math.random() - 0.5).addScaledVector(dir, 2)
+      pieces.add({ model, scale: 0.024 * e.def.scale, matrix, velocity, angular: new THREE.Vector3(3, -4 * side, 5), stiffness: 1.9 })
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      blood.spray(center, tmpV.set(Math.cos(a), 0.7, Math.sin(a)), 45, 5, 0.45)
+    }
+    blood.spray(center, dir, 160, 7, 0.35)
+    blood.mist(center, dir, 4)
+    for (let i = 0; i < 6; i++) blood.pool(e.x + (Math.random() - 0.5) * 2.4, e.z + (Math.random() - 0.5) * 2.4, 0.3)
+    audio.explode()
+    shake = Math.max(shake, 0.4)
+    run.explodes++
+    run.score += SCORE.explode
+    addFeed(`ZERFETZT +${SCORE.explode}`, '#ff1a3a')
+    spawnGlob(e.x, 1, e.z)
+    spawnGlob(e.x, 1, e.z)
+    life.addSwarm(e.x, e.z)
+    removeEnemy(e)
+  }
+
+  function resolveOverkill() {
+    for (const e of overkill) {
+      if (!e.alive) e.corpseDamage = (e.corpseDamage || 0) + e.frameDamage
+      const fresh = e.corpseAt === time
+      // Nahkampf zerfetzt erst bei deutlich mehr Wucht (sonst sauber trennen/zermalmen), Wuchtschläge leichter
+      const mul = e.frameMelee || 1
+      const limit = (e.alive || fresh ? e.maxHp * OVERKILL : Math.min(e.maxHp * OVERKILL, 95)) * mul
+      if (!e.removed && (e.frameDamage >= limit || (!e.alive && e.corpseDamage >= e.maxHp * OVERKILL))) explode(e, e.lastDir)
+      e.frameDamage = 0
+      e.frameMelee = 0
+    }
+    overkill.clear()
+  }
+
+  function traceRay(origin, dir, range, list) {
+    const hl = Math.hypot(dir.x, dir.z)
+    let max = range
+    if (hl > 1e-4) max = Math.min(max, castRay(dungeon, origin.x, origin.z, dir.x / hl, dir.z / hl, range * hl) / hl)
+    if (dir.y < -1e-4) max = Math.min(max, origin.y / -dir.y)
+    if (dir.y > 1e-4) max = Math.min(max, (WALL_H - origin.y) / dir.y)
+    raycaster.set(origin, dir)
+    raycaster.far = max
+    const hits = raycaster.intersectObjects(list, false)
+    return { hit: hits[0] ?? null, max }
+  }
+
+  function forward(yawOff = 0, pitchOff = 0, out = new THREE.Vector3()) {
+    const yaw = player.yaw + yawOff
+    const pitch = player.pitch + kick + pitchOff
+    return out.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
+  }
+
+  function alert(radius) {
+    for (const e of enemies) if (e.alive && e.state === 'idle' && Math.hypot(e.x - player.x, e.z - player.z) < radius) e.state = 'chase'
+  }
+
+  function applyHit(hit, dir, dmg, w, cutNormal) {
+    const o = hit.object
+    if (o.userData.critter) return life.killCritter(o.userData.critter, dir)
+    if (o.userData.piece) {
+      pieces.kick(o.userData.piece, dir, w.melee ? 4 : 2)
+      blood.spray(hit.point, dir, 10, 2.5, 0.5)
+      return
+    }
+    if (o.userData.enemy) hitEnemy(o.userData.enemy, o.userData.part, dmg, dir, hit.point, w, cutNormal)
+  }
+
+  // ---------- Waffen ----------
+  const currentWeapon = () => WEAPONS[weapon.cur]
+
+  function reload() {
+    const w = currentWeapon()
+    if (mode !== 'play' || !w.ammo || reloadRemaining > 0 || viewmodel.switching || viewmodel.current !== vmId(w)) return
+    if (loaded[w.id] >= Math.min(capacity[w.id], weapon.ammo[w.ammo])) return
+    reloadRemaining = viewmodel.startReload(Math.min(capacity[w.id], weapon.ammo[w.ammo]) - loaded[w.id])
+  }
+
+  function fire() {
+    const w = currentWeapon()
+    if (w.melee) return // Nahkampf läuft über meleePress/meleeRelease
+    if (time < weapon.nextFire || viewmodel.switching || viewmodel.reloading || viewmodel.current !== vmId(w)) return
+    if (w.ammo && weapon.ammo[w.ammo] <= 0) {
+      audio.empty()
+      weapon.nextFire = time + 0.3
+      selectSlot(1)
+      return
+    }
+    if (w.ammo && loaded[w.id] === 0) {
+      reload()
+      return
+    }
+    if (reloadRemaining > 0) return
+    weapon.nextFire = time + w.rate
+    loaded[w.id]--
+    weapon.ammo[w.ammo]--
+    viewmodel.fire(w.id)
+    muzzleT = 0.06
+    if (w.id === 'shotgun') {
+      audio.shotgun()
+      kickVelocity += 2.7
+      camFx.pitch.v += 7
+      camFx.roll.v += (Math.random() - 0.5) * 7
+      camFx.yaw.v += (Math.random() - 0.5) * 3.5
+      shake = Math.max(shake, 0.22)
+      jolt(0.9)
+    } else {
+      audio.nail()
+      kickVelocity += 0.62
+      camFx.pitch.v += 1.1
+      camFx.roll.v += (Math.random() - 0.5) * 1.6
+      jolt(0.14)
+    }
+    scene.updateMatrixWorld()
+    const origin = camera.position.clone()
+    const list = hittables()
+    for (let i = 0; i < w.pellets; i++) {
+      const dir = forward((Math.random() - 0.5) * 2 * w.spread, (Math.random() - 0.5) * 2 * w.spread * 0.7)
+      const { hit, max } = traceRay(origin, dir, w.range, list)
+      if (hit) {
+        const falloff = w.id === 'shotgun' ? Math.max(0.35, Math.min(1.3, 1.35 - hit.distance / 12)) : 1
+        applyHit(hit, dir, w.damage * falloff, w, null)
+      } else if (max < w.range) {
+        // Einschlag in Stein: Staub
+        audio.wall()
+      }
+    }
+    resolveOverkill()
+    alert(22)
+  }
+
+  // ---------- Nahkampf ----------
+  // Ablauf je Schlag: windup (Ausholen) → [charge (Maustaste gehalten: Wuchtschlag)] → strike → recover.
+  // Während strike überstreicht die Klinge einen Fächer vor der Kamera (MELEE_SWEEP); jedes Ziel wird genau dann
+  // getroffen, wenn die Klinge es erreicht. Treffer lösen Hitstop (Welt friert kurz ein), Kamera-Ruck,
+  // FOV-Punch, Rückstoß und Taumeln des Ziels aus; Kills mit Nahkampf eine kurze Zeitlupe.
+  const COMBO = ['fore', 'back', 'over']
+  const melee = { phase: 'idle', t: 0, dur: 1, attack: 'fore', combo: -1, comboT: 0, held: false, heldT: 0, queued: false, charge: 0, power: false, serial: 0, lastP: 0, hits: new Set(), hitCount: 0, connected: false, clothCut: false }
+  const camFx = { roll: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, fov: { x: 0, v: 0 } }
+  let hitstop = 0
+  let slowmo = 0
+  let impactFx = 0
+  const meleeWeapon = () => WEAPONS[0]
+  const vmId = (w) => (w.melee ? 'melee' : w.id)
+
+  function resetMelee() {
+    Object.assign(melee, { phase: 'idle', t: 0, combo: -1, comboT: 0, held: false, queued: false, charge: 0, power: false, connected: false })
+    melee.serial++
+    hitstop = slowmo = impactFx = 0
+    for (const s of Object.values(camFx)) s.x = s.v = 0
+  }
+
+  function phaseTime(phase) {
+    const sp = meleeWeapon().speed ?? 1
+    const base = phase === 'windup' ? SWING.windup * (melee.attack === 'over' ? 1.25 : 1) : phase === 'strike' ? SWING.strike : SWING.recover
+    return base / sp
+  }
+
+  function setPhase(phase, dur = phaseTime(phase)) {
+    melee.phase = phase
+    melee.t = 0
+    melee.dur = dur
+    melee.serial++
+  }
+
+  function startAttack() {
+    melee.combo = melee.comboT > 0 || melee.phase === 'recover' ? (melee.combo + 1) % COMBO.length : 0
+    melee.attack = COMBO[melee.combo]
+    melee.power = false
+    melee.charge = 0
+    melee.queued = false
+    setPhase('windup')
+  }
+
+  function meleePress() {
+    if (mode !== 'play' || !currentWeapon().melee || viewmodel.switching) return
+    melee.held = true
+    melee.heldT = 0
+    if (melee.phase === 'idle') startAttack()
+    else if (melee.phase === 'recover' && melee.t / melee.dur > 0.3) startAttack()
+    else melee.queued = true
+  }
+
+  function meleeRelease() {
+    melee.held = false
+    if (melee.phase === 'charge') startStrike()
+  }
+
+  // Wer ausholt, läuft langsam: das Gewicht der Waffe bremst (Aufladen am stärksten)
+  function meleeMoveMul() {
+    const heavy = Math.min(1, ((meleeWeapon().weight ?? 1) - 0.7) / 1.6)
+    switch (melee.phase) {
+      case 'windup':
+        return 0.42 - 0.1 * heavy
+      case 'charge':
+        return 0.3 - 0.08 * heavy
+      case 'strike':
+        return 0.55
+      case 'recover':
+        return 0.75
+      default:
+        return 1
+    }
+  }
+
+  const meleeSide = () => (melee.attack === 'back' ? -1 : melee.attack === 'fore' ? 1 : 0)
+
+  function startStrike() {
+    const w = meleeWeapon()
+    melee.power = melee.phase === 'charge' && melee.charge >= 0.25
+    melee.hits.clear()
+    melee.hitCount = 0
+    melee.connected = false
+    melee.clothCut = false
+    melee.lastP = 0
+    setPhase('strike', phaseTime('strike') * (melee.power ? 0.85 : 1))
+    audio.whoosh(w.weight, melee.power)
+    // der Körper wirft sich in den Schlag
+    const side = meleeSide()
+    const k = (0.6 + 0.4 * w.weight) * (melee.power ? 1.4 : 1)
+    camFx.roll.v -= side * 1.5 * k
+    camFx.yaw.v += side * 0.8 * k
+    if (melee.attack === 'over') camFx.pitch.v -= 2.4 * k
+    camFx.fov.v += 26 * k
+    jolt(0.12 * k)
+  }
+
+  function updateMelee(dt) {
+    melee.comboT = Math.max(0, melee.comboT - dt)
+    if (melee.held) melee.heldT += dt
+    if (melee.phase === 'idle') return
+    melee.t += dt
+    const p = melee.t / melee.dur
+    if (melee.phase === 'windup') {
+      if (p >= 1) {
+        if (melee.held && melee.heldT >= SWING.chargeMin) {
+          setPhase('charge', 99)
+          audio.charge(0)
+        } else startStrike()
+      }
+    } else if (melee.phase === 'charge') {
+      const before = melee.charge
+      melee.charge = Math.min(1, melee.t / SWING.chargeFull)
+      if (Math.floor(before * 4) !== Math.floor(melee.charge * 4)) audio.charge(melee.charge)
+      if (!melee.held) startStrike()
+    } else if (melee.phase === 'strike') {
+      sweepMelee(Math.min(1, p))
+      if (p >= 1) {
+        if (!melee.connected) whiff()
+        setPhase('recover', phaseTime('recover') * (melee.connected ? 1 : 1.2) * (melee.power ? 1.25 : 1))
+      }
+    } else if (melee.phase === 'recover') {
+      if (melee.queued && p > 0.3) return startAttack()
+      if (p >= 1) {
+        melee.phase = 'idle'
+        melee.serial++
+        melee.comboT = SWING.comboWindow
+        melee.charge = 0
+        if (melee.held) startAttack()
+      }
+    }
+  }
+
+  const camQ = new THREE.Quaternion()
+  const camEuler = new THREE.Euler(0, 0, 0, 'YXZ')
+  function sweepMelee(p) {
+    const w = meleeWeapon()
+    const sw = MELEE_SWEEP[melee.attack]
+    const s0 = strikeCurve(melee.lastP)
+    const s1 = strikeCurve(p)
+    melee.lastP = p
+    if (s1 <= s0) return
+    scene.updateMatrixWorld()
+    const origin = camera.position.clone()
+    const list = hittables()
+    camQ.setFromEuler(camEuler.set(player.pitch, player.yaw, 0))
+    const fwd = forward()
+    const cutNormal = new THREE.Vector3().crossVectors(sw.path.clone().applyQuaternion(camQ), fwd).normalize()
+    const range = w.range * (melee.power ? 1.12 : 1)
+    // Normale Hiebe sind schwach, der Kombo-Abschluss (Überkopf) etwas stärker, der aufgeladene Wuchtschlag hart
+    const mult = melee.power ? 1.5 + melee.charge * 0.9 : melee.attack === 'over' ? 0.75 : 0.5
+    const hitW = { ...w, weight: w.weight * (melee.power ? 1.5 : 1), limbMult: w.limbMult * (melee.power ? 1.4 : melee.attack === 'over' ? 0.8 : 0.6) }
+    for (let k = 1; k <= 3; k++) {
+      const s = s0 + ((s1 - s0) * k) / 3
+      const yaw = sw.yaw[0] + (sw.yaw[1] - sw.yaw[0]) * s
+      const pitch = sw.pitch[0] + (sw.pitch[1] - sw.pitch[0]) * s
+      for (const low of [0, -0.38, -0.75]) {
+        const dir = forward(yaw, pitch + low)
+        const { hit } = traceRay(origin, dir, range, list)
+        if (!hit) continue
+        const ud = hit.object.userData
+        const target = ud.enemy ?? ud.critter ?? ud.piece
+        if (!target || melee.hits.has(target)) continue
+        if (ud.enemy && melee.hitCount >= w.cleave) continue
+        melee.hits.add(target)
+        const wasAlive = !!ud.enemy?.alive
+        applyHit(hit, dir, w.damage * mult, hitW, cutNormal)
+        if (ud.enemy) {
+          melee.hitCount++
+          onMeleeHit(hitW, ud.enemy, hit, dir, wasAlive && !ud.enemy.alive)
+        }
+      }
+    }
+    resolveOverkill()
+    // Stoff (Banner) in der Bahn zerschneiden
+    if (!melee.clothCut && s1 > 0.5 && w.kind !== 'blunt') {
+      melee.clothCut = true
+      if (cloth.cut(origin.clone().addScaledVector(fwd, 1.4), cutNormal, 0.8)) audio.swing()
+    }
+  }
+
+  function onMeleeHit(w, e, hit, dir, killed) {
+    melee.connected = true
+    const wt = w.weight
+    hitstop = Math.max(hitstop, Math.min(0.2, 0.05 + 0.035 * wt + (killed ? 0.04 : 0)))
+    if (killed) slowmo = Math.max(slowmo, 0.14 + 0.05 * wt)
+    impactFx = Math.min(1, impactFx + 0.45 + 0.2 * wt)
+    shake = Math.max(shake, 0.12 + 0.08 * wt)
+    const side = meleeSide()
+    // Rückprall: die Kamera ruckt gegen die Schlagrichtung, FOV zieht kurz zusammen
+    camFx.roll.v += side * 2.4 * wt
+    camFx.yaw.v -= side * 1.1 * wt
+    camFx.pitch.v += (melee.attack === 'over' ? 2.8 : 1.3) * wt
+    camFx.fov.v -= 48 * wt
+    jolt(0.35 + 0.3 * wt)
+    viewmodel.impact(wt, side || 1)
+    audio.impact(w.kind, wt, killed)
+    // Blut zur Kamera hin
+    blood.spray(hit.point, tmpV.copy(dir).negate().add(up).normalize(), Math.round(8 + 6 * wt), 2.4, 0.6)
+    if (killed && w.lifesteal) {
+      player.hp = Math.min(PLAYER.hp, player.hp + w.lifesteal)
+      addFeed(`+${w.lifesteal} LEBEN`, '#ff6a3a')
+    }
+    // Blut auf der Waffe
+    const before = weapon.blood
+    weapon.blood = Math.min(1, weapon.blood + 0.1)
+    if (Math.floor(weapon.blood * 6) !== Math.floor(before * 6)) viewmodel.setMeleeBlood(weapon.blood)
+    // Rückstoß und Taumeln des Ziels
+    if (e.alive) {
+      e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 1.6 + 1.4 * wt)
+      e.stun = Math.max(e.stun ?? 0, 0.22 + 0.16 * wt)
+      e.attackT = -1
+    }
+    alert(9)
+  }
+
+  function whiff() {
+    const w = meleeWeapon()
+    const f = forward()
+    const hl = Math.hypot(f.x, f.z)
+    if (hl > 0.1 && castRay(dungeon, player.x, player.z, f.x / hl, f.z / hl, w.range) < w.range - 0.4) {
+      // gegen die Wand: Funken-Klirren und ein kleiner Prellschlag
+      audio.wall()
+      audio.impact('blunt', 0.4, false)
+      shake = Math.max(shake, 0.1)
+      camFx.pitch.v += 1.2
+      viewmodel.impact(0.6, meleeSide() || 1)
+    }
+  }
+
+  // Körperdrehung aus dem Schlagablauf (Ausholen dreht weg, Schlag peitscht durch)
+  const twist = { roll: 0, yaw: 0, pitch: 0 }
+  function meleeTwist() {
+    twist.roll = twist.yaw = twist.pitch = 0
+    if (melee.phase === 'idle' || mode !== 'play') return twist
+    const side = meleeSide()
+    const over = melee.attack === 'over'
+    const t = Math.min(1, melee.t / melee.dur)
+    const ease = t * t * (3 - 2 * t)
+    let k = 0
+    if (melee.phase === 'windup') k = ease
+    else if (melee.phase === 'charge') k = 1 + melee.charge * 0.35
+    if (melee.phase === 'windup' || melee.phase === 'charge') {
+      twist.roll = side * 0.12 * k
+      twist.yaw = -side * 0.09 * k
+      twist.pitch = (over ? 0.14 : 0.045) * k
+    } else if (melee.phase === 'strike') {
+      const s = strikeCurve(t)
+      twist.roll = side * (0.12 - 0.27 * s)
+      twist.yaw = -side * (0.09 - 0.2 * s)
+      twist.pitch = over ? 0.14 - 0.32 * s : 0.045 - 0.12 * s
+    } else {
+      const r = 1 - ease
+      twist.roll = -side * 0.15 * r
+      twist.yaw = side * 0.11 * r
+      twist.pitch = (over ? -0.18 : -0.075) * r
+    }
+    return twist
+  }
+
+  // ---------- Bodycam ----------
+  // Die Kamera sitzt wie eine Bodycam am Körper: Handkamera-Wackeln je nach Tempo (beim Rennen kräftig),
+  // Stöße bei jedem Schritt (abwechselnd links/rechts), beim schnellen Umsehen hängt sie nach und schwingt
+  // über, Schüsse/Schläge/Treffer lassen sie rucken und kurz hochfrequent zittern (jolt).
+  const bodycam = { jolt: 0, lagYaw: { x: 0, v: 0 }, lagPitch: { x: 0, v: 0 }, step: 0, side: 1 }
+  const jolt = (k) => (bodycam.jolt = Math.min(1.6, bodycam.jolt + k))
+  // geglättetes Zufallsrauschen (Value Noise, mehrere Oktaven): unregelmäßig wie eine echte Bodycam, aber ohne
+  // Flimmern von Frame zu Frame
+  const NOISE = Float32Array.from({ length: 512 }, () => Math.random() * 2 - 1)
+  const vnoise = (t) => {
+    const i = Math.floor(t)
+    const f = t - i
+    const a = NOISE[i & 511]
+    const b = NOISE[(i + 1) & 511]
+    return a + (b - a) * f * f * (3 - 2 * f)
+  }
+  const fbm = (t, seed) => vnoise(t + seed) * 0.55 + vnoise(t * 2.17 + seed * 1.7) * 0.3 + vnoise(t * 4.9 + seed * 3.1) * 0.15
+
+  function updateCamFx(rawDt) {
+    for (const [key, s] of Object.entries(camFx)) {
+      const k = key === 'fov' ? 170 : 150
+      s.v += (-k * s.x - 2 * Math.sqrt(k) * 0.55 * s.v) * rawDt
+      s.x += s.v * rawDt
+    }
+    impactFx = Math.max(0, impactFx - rawDt * 4.5)
+    bodycam.jolt = Math.max(0, bodycam.jolt - rawDt * 2.6)
+    // Nachziehen beim Umsehen: Ziel = gegen die Drehrichtung, schwach gedämpft (schwingt über)
+    if (rawDt > 0) {
+      const ty = THREE.MathUtils.clamp((lookDX / rawDt) * 0.000032, -0.06, 0.06)
+      const tp = THREE.MathUtils.clamp((lookDY / rawDt) * 0.000026, -0.045, 0.045)
+      for (const [st, target] of [[bodycam.lagYaw, ty], [bodycam.lagPitch, tp]]) {
+        const k = 95
+        st.v += (-k * (st.x - target) - 2 * Math.sqrt(k) * 0.32 * st.v) * rawDt
+        st.x += st.v * rawDt
+      }
+    }
+  }
+
+  let debugView = null
+  let debugCam = null
+  function meleeView() {
+    if (debugView) return debugView
+    const t = melee.phase === 'charge' ? melee.t : melee.t / melee.dur
+    return {
+      phase: melee.phase,
+      attack: melee.attack,
+      t,
+      charge: melee.charge,
+      serial: melee.serial,
+      connected: melee.connected,
+      trail: melee.phase === 'strike' || (melee.phase === 'recover' && melee.t / melee.dur < 0.2),
+    }
+  }
+
+  function selectSlot(slot) {
+    const idx = WEAPONS.findIndex((w) => w.slot === slot)
+    if (idx < 0 || idx === weapon.cur || !weapon.owned.has(WEAPONS[idx].id)) return
+    reloadRemaining = 0
+    weapon.cur = idx
+    resetMelee()
+    viewmodel.setWeapon(vmId(WEAPONS[idx]))
+    emitHud(true)
+  }
+
+  function cycleWeapon(step) {
+    const owned = WEAPONS.filter((w) => weapon.owned.has(w.id))
+    const i = owned.findIndex((w) => w.id === currentWeapon().id)
+    selectSlot(owned[(i + step + owned.length) % owned.length].slot)
+  }
+
+  // ---------- Gegenstände ----------
+  const globGeo = new THREE.IcosahedronGeometry(0.09, 0)
+  const globMat = new THREE.MeshStandardMaterial({ color: 0xff2a3a, emissive: 0xff1020, emissiveIntensity: 1.2, roughness: 0.2 })
+  function spawnGlob(x, y, z) {
+    const mesh = new THREE.Mesh(globGeo, globMat)
+    mesh.position.set(x, y, z)
+    scene.add(mesh)
+    globs.push({ mesh, vel: new THREE.Vector3((Math.random() - 0.5) * 4, 3 + Math.random() * 2, (Math.random() - 0.5) * 4), age: 0 })
+  }
+
+  function checkExit() {
+    if (!world || world.exit.open) return
+    if (run.killedFloor >= Math.ceil(run.totalFloor * EXIT_RATIO)) {
+      world.exit.setOpen(true)
+      audio.open()
+      say('DAS HÖLLENTOR IST OFFEN', 3)
+    }
+  }
+
+  // ---------- Spieler ----------
+  function hurtPlayer(dmg, fromX, fromZ) {
+    if (mode !== 'play') return
+    player.hp = Math.max(0, player.hp - dmg)
+    hurtFlash = Math.min(1, hurtFlash + 0.5 + dmg / 40)
+    camFx.roll.v += (Math.random() < 0.5 ? -1 : 1) * (3 + dmg * 0.15)
+    camFx.pitch.v += 2 + dmg * 0.1
+    jolt(0.5 + dmg / 40)
+    shake = Math.max(shake, 0.2)
+    audio.hurt()
+    const a = Math.atan2(fromX - player.x, fromZ - player.z)
+    hurtDir = { angle: -(a - (player.yaw + Math.PI)), until: time + 0.8 }
+    if (player.hp <= 0) die()
+  }
+
+  function die() {
+    mode = 'dead'
+    deathT = 0
+    firing = false
+    audio.death()
+    result = onGameOver?.({ floor: run.floor, score: run.score, kills: run.kills, severs: run.severs, decaps: run.decaps, explodes: run.explodes, time: Math.round(run.time) }) ?? null
+    if (result?.best != null) best = { score: result.best, floor: result.bestFloor ?? best.floor }
+    emitHud(true)
+  }
+
+  function blockedObstacle(x, z, r) {
+    if (!world) return false
+    for (const o of world.obstacles) if ((x - o.x) ** 2 + (z - o.z) ** 2 < (r + o.r) ** 2) return true
+    return false
+  }
+
+  function moveWithProps(x, z, nx, nz, r) {
+    let [mx, mz] = moveCircle(dungeon, x, z, nx, nz, r)
+    if (blockedObstacle(mx, z, r)) mx = x
+    if (blockedObstacle(mx, mz, r)) mz = z
+    return [mx, mz]
+  }
+
+  function inputDir() {
+    let fx = 0
+    let fz = 0
+    if (keys.has('KeyW') || keys.has('ArrowUp')) fz -= 1
+    if (keys.has('KeyS') || keys.has('ArrowDown')) fz += 1
+    if (keys.has('KeyA')) fx -= 1
+    if (keys.has('KeyD')) fx += 1
+    return [fx, fz]
+  }
+
+  function updatePlayer(dt) {
+    let [fx, fz] = inputDir()
+    if (keys.has('ArrowLeft')) player.yaw += dt * 2.6
+    if (keys.has('ArrowRight')) player.yaw -= dt * 2.6
+    const len = Math.hypot(fx, fz) || 1
+    fx /= len
+    fz /= len
+    const sin = Math.sin(player.yaw)
+    const cos = Math.cos(player.yaw)
+    const wx = fx * cos + fz * sin
+    const wz = -fx * sin + fz * cos
+    player.dashCd -= dt
+    sprinting = fz < 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !firing && melee.phase === 'idle' && !viewmodel.reloading && slideTime <= 0
+    const speed = PLAYER.speed * (sprinting ? 1.55 : 1) * meleeMoveMul()
+    if (slideTime > 0) {
+      slideTime = Math.max(0, slideTime - dt)
+      const drag = Math.exp(-2.1 * dt)
+      player.vx *= drag
+      player.vz *= drag
+    } else if (player.dashT > 0) player.dashT -= dt
+    else {
+      const a = Math.min(1, PLAYER.accel * dt * 0.1)
+      player.vx += (wx * speed - player.vx) * a
+      player.vz += (wz * speed - player.vz) * a
+    }
+    const [x,z] = moveWithProps(player.x, player.z, player.x + player.vx * dt, player.z + player.vz * dt, PLAYER.radius)
+    const dx = x - player.x
+    const dz = z - player.z
+    travelSpeed = Math.hypot(dx, dz) / Math.max(dt, 0.001)
+    lateralSpeed = (dx * cos - dz * sin) / Math.max(dt, 0.001)
+    player.x = x
+    player.z = z
+  }
+
+  function slide() {
+    if (mode !== 'play' || !sprinting || slideTime > 0 || player.dashT > 0) return
+    const speed = Math.hypot(player.vx, player.vz)
+    if (speed < PLAYER.speed) return
+    player.vx *= 14 / speed
+    player.vz *= 14 / speed
+    slideTime = 0.72
+    sprinting = false
+    audio.dash()
+  }
+
+  function dash() {
+    if (mode !== 'play' || player.dashCd > 0 || slideTime > 0) return
+    let [fx, fz] = inputDir()
+    if (!fx && !fz) fz = -1
+    const len = Math.hypot(fx, fz)
+    const sin = Math.sin(player.yaw)
+    const cos = Math.cos(player.yaw)
+    player.vx = ((fx * cos + fz * sin) / len) * PLAYER.dashSpeed
+    player.vz = ((-fx * sin + fz * cos) / len) * PLAYER.dashSpeed
+    player.dashT = PLAYER.dashTime
+    player.dashCd = PLAYER.dashCooldown
+    audio.dash()
+  }
+
+  // ---------- Gegner-KI ----------
+  const NEIGH = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
+  const emitPos = new THREE.Vector3()
+  const emitDir = new THREE.Vector3()
+
+  function updateEnemies(dt) {
+    flowTimer -= dt
+    if (flowTimer <= 0) {
+      flowTimer = 0.2
+      bfs(dungeon, Math.floor(player.x / TILE), Math.floor(player.z / TILE), flow)
+    }
+    growlBudget = Math.max(0, growlBudget - dt)
+    let bossInfo = null
+    for (const e of enemies) {
+      if (e.removed) continue
+      // Blut aus Wunden und Stümpfen (pulsierend wie ein Herzschlag)
+      for (let i = e.emitters.length - 1; i >= 0; i--) {
+        const em = e.emitters[i]
+        em.t += dt
+        if (em.t >= em.duration) {
+          e.emitters.splice(i, 1)
+          continue
+        }
+        if (!emitterWorld(e, em, emitPos, emitDir)) continue
+        const fade = 1 - em.t / em.duration
+        const pulse = 0.25 + 0.75 * Math.max(0, Math.sin(em.t * 7.5)) ** 2
+        const rate = em.strength * fade * pulse * 70 * dt
+        const n = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0)
+        if (n) blood.spray(emitPos, emitDir, n, (1.6 + pulse * 2.4) * em.strength * (0.5 + fade * 0.5), 0.18)
+      }
+      if (!e.alive) {
+        // Lache unter der Leiche
+        if (e.poolT !== undefined && e.poolT < 6) {
+          e.poolT += dt
+          const p = e.parts.pelvis.severed ? e.parts.chest : e.parts.pelvis
+          if (p && !p.severed && Math.random() < dt * 3) {
+            p.pivot.getWorldPosition(emitPos)
+            blood.pool(emitPos.x, emitPos.z, 0.03)
+          }
+          if (e.poolT >= 4 && !e.swarm) {
+            e.swarm = true
+            life.addSwarm(e.x, e.z)
+          }
+        }
+        continue
+      }
+      const def = e.def
+      const dx = player.x - e.x
+      const dz = player.z - e.z
+      const dist = Math.hypot(dx, dz)
+      const sees = dist < 24 && lineOfSight(dungeon, e.x, e.z, player.x, player.z)
+      if (def.boss && e.state !== 'idle') bossInfo = { name: def.name, hp: Math.max(0, e.hp / e.maxHp) }
+      const toPlayer = {
+        yaw: Math.atan2(Math.sin(Math.atan2(dx, dz) - e.yaw), Math.cos(Math.atan2(dx, dz) - e.yaw)),
+        pitch: Math.atan2(PLAYER.eye - 1.7 * def.scale, Math.max(0.5, dist)) * -1,
+      }
+      if (e.state === 'idle') {
+        if ((sees && dist < 15) || dist < 3) {
+          e.state = 'chase'
+          if (growlBudget <= 0) {
+            audio.growl(Math.sin(Math.atan2(dx, dz) - player.yaw), def.boss ? 0.6 : 1 / def.scale)
+            growlBudget = 0.5
+          }
+        }
+        animateEnemy(e, dt, 0, sees ? toPlayer : { yaw: 0, pitch: 0 })
+        continue
+      }
+      e.cooldown -= dt
+      // Rückstoß eines Nahkampftreffers, Taumeln (keine Angriffe, kein Laufen)
+      if (e.push && e.push.lengthSq() > 1e-4) {
+        ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x + e.push.x * dt, e.z + e.push.z * dt, e.radius * 0.8)
+        e.push.multiplyScalar(Math.exp(-7 * dt))
+        e.root.position.set(e.x, 0, e.z)
+      }
+      // Stolpern aus dem Gleichgewichtsmodell (Ausgleichsschritte)
+      if (e.stumble && e.stumble.lengthSq() > 1e-6) {
+        ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x + e.stumble.x * dt, e.z + e.stumble.z * dt, e.radius * 0.8)
+        e.root.position.set(e.x, 0, e.z)
+      }
+      if (e.stun > 0) {
+        e.vel.copy(e.stumble ?? e.vel.set(0, 0, 0))
+        if (e.push) e.vel.add(e.push)
+        e.stun -= dt
+        e.attackT = -1
+        animateEnemy(e, dt, 0, toPlayer)
+        continue
+      }
+      const legs = legCount(e)
+      const speed = def.speed * (legs === 2 ? 1 : legs === 1 ? 0.36 : 0.24) * (e.attackT >= 0 ? 0.25 : 1)
+      const reach = def.reach + PLAYER.radius
+      if (e.attackT >= 0) {
+        const before = e.attackT
+        e.attackT += dt / def.attackTime
+        if (before < 0.55 && e.attackT >= 0.55) {
+          if (e.rangedShot) spit(e)
+          else if (dist < reach + 0.5 && sees) {
+            const arms = armCount(e)
+            hurtPlayer(def.damage * (arms ? 1 : 0.5) * (legs < 2 ? 0.7 : 1), e.x, e.z)
+          }
+        }
+        if (e.attackT >= 1) {
+          e.attackT = -1
+          e.rangedShot = false
+        }
+      } else if (e.cooldown <= 0) {
+        if (dist < reach) {
+          e.attackT = 0
+          e.rangedShot = false
+          e.cooldown = def.cooldown
+        } else if (def.ranged && sees && dist < 17 && !e.parts.head.severed) {
+          e.attackT = 0
+          e.rangedShot = true
+          e.cooldown = def.cooldown * (0.8 + Math.random() * 0.5)
+        }
+      }
+      let tx = player.x
+      let tz = player.z
+      if (!sees) {
+        const cx = Math.floor(e.x / TILE)
+        const cz = Math.floor(e.z / TILE)
+        const here = flow[cz * dungeon.w + cx]
+        let bestV = here >= 0 ? here : Infinity
+        for (const [ox, oz] of NEIGH) {
+          const nx = cx + ox
+          const nz = cz + oz
+          if (isWall(dungeon, nx, nz)) continue
+          if (ox && oz && (isWall(dungeon, cx + ox, cz) || isWall(dungeon, cx, cz + oz))) continue
+          const v = flow[nz * dungeon.w + nx]
+          if (v >= 0 && v < bestV) {
+            bestV = v
+            tx = (nx + 0.5) * TILE
+            tz = (nz + 0.5) * TILE
+          }
+        }
+      }
+      let mx = tx - e.x
+      let mz = tz - e.z
+      const ml = Math.hypot(mx, mz)
+      const ox = e.x
+      const oz = e.z
+      const keepAway = def.ranged && sees && dist < def.keepDistance && dist > reach
+      if (ml > 0.05 && dist > reach * 0.8 && !keepAway) {
+        mx /= ml
+        mz /= ml
+        ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x + mx * speed * dt, e.z + mz * speed * dt, e.radius * 0.8)
+      }
+      for (const o of enemies) {
+        if (o === e || !o.alive || o.removed) continue
+        const sx = e.x - o.x
+        const sz = e.z - o.z
+        const d = Math.hypot(sx, sz)
+        const min = (e.radius + o.radius) * 0.9
+        if (d > 0.001 && d < min) {
+          const push = ((min - d) / d) * 0.5
+          ;[e.x, e.z] = moveCircle(dungeon, e.x, e.z, e.x + sx * push, e.z + sz * push, e.radius * 0.8)
+        }
+      }
+      const moved = Math.hypot(e.x - ox, e.z - oz) / Math.max(dt, 1e-4)
+      e.vel.set((e.x - ox) / Math.max(dt, 1e-4), 0, (e.z - oz) / Math.max(dt, 1e-4))
+      if (e.stumble) e.vel.add(e.stumble)
+      const faceYaw = sees || moved < 0.2 ? Math.atan2(dx, dz) : Math.atan2(mx, mz)
+      let diff = faceYaw - e.yaw
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff))
+      e.yaw += diff * Math.min(1, dt * 7)
+      e.root.position.set(e.x, 0, e.z)
+      e.root.rotation.y = e.yaw
+      animateEnemy(e, dt, moved, toPlayer)
+      if (growlBudget <= 0 && dist < 14 && Math.random() < dt * 0.25) {
+        audio.growl(Math.sin(Math.atan2(dx, dz) - player.yaw), def.boss ? 0.6 : 1 / def.scale)
+        growlBudget = 1.2
+      }
+    }
+    return bossInfo
+  }
+
+  // Galle des Spuckers
+  const bileGeo = new THREE.IcosahedronGeometry(0.1, 1)
+  const bileMat = new THREE.MeshStandardMaterial({ color: 0x8aff3a, emissive: 0x4aa010, emissiveIntensity: 2, roughness: 0.15 })
+  function spit(e) {
+    const head = e.parts.head
+    if (head.severed) return
+    head.pivot.getWorldPosition(tmpV)
+    tmpV.y += 0.15 * e.def.scale
+    const target = new THREE.Vector3(player.x + player.vx * 0.25, 1.3 - slideBlend * 0.75, player.z + player.vz * 0.25)
+    const v = target.sub(tmpV).normalize().multiplyScalar(13)
+    const mesh = new THREE.Mesh(bileGeo, bileMat)
+    mesh.position.copy(tmpV)
+    scene.add(mesh)
+    projectiles.push({ mesh, vel: v, life: 3, from: e })
+    audio.spit()
+  }
+
+  function updateProjectiles(dt) {
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const p = projectiles[i]
+      p.life -= dt
+      p.mesh.position.addScaledVector(p.vel, dt)
+      p.mesh.rotation.x += dt * 10
+      const pos = p.mesh.position
+      let done = p.life <= 0
+      if (Math.hypot(pos.x - player.x, pos.z - player.z) < 0.5 && pos.y > 0.2 && pos.y < 2 - slideBlend * 0.75) {
+        hurtPlayer(p.from.def.damage, pos.x, pos.z)
+        done = true
+      } else if (pos.y <= 0.05 || pos.y >= WALL_H || isWall(dungeon, Math.floor(pos.x / TILE), Math.floor(pos.z / TILE))) done = true
+      if (done) {
+        p.mesh.removeFromParent()
+        projectiles.splice(i, 1)
+      }
+    }
+  }
+
+  function updatePickups(dt) {
+    for (const c of crates) {
+      if (c.taken) continue
+      c.mesh.rotation.y += dt * 1.5
+      c.mesh.position.y = 0.4 + Math.sin(time * 3 + c.x) * 0.06
+      if (Math.hypot(c.x - player.x, c.z - player.z) > 1.1) continue
+      if (c.type === 'health') {
+        if (player.hp >= PLAYER.hp) continue
+        player.hp = Math.min(PLAYER.hp, player.hp + PICKUPS.health.amount)
+        addFeed(`+${PICKUPS.health.amount} LEBEN`, '#5aff7a')
+      } else if (c.type === 'nailgun') {
+        weapon.owned.add('nailgun')
+        weapon.ammo.nails = Math.min(AMMO_MAX.nails, weapon.ammo.nails + 40)
+        say('NAGLER GEFUNDEN – TASTE 3', 3)
+      } else {
+        const key = c.type
+        if (key === 'nails' && !weapon.owned.has('nailgun')) continue
+        if (weapon.ammo[key] >= AMMO_MAX[key]) continue
+        weapon.ammo[key] = Math.min(AMMO_MAX[key], weapon.ammo[key] + PICKUPS[key].amount)
+        addFeed(`+${PICKUPS[key].amount} ${key === 'shells' ? 'PATRONEN' : 'NÄGEL'}`, '#ffd84a')
+      }
+      c.taken = true
+      c.mesh.removeFromParent()
+      audio.pickup()
+    }
+    crates = crates.filter((c) => !c.taken)
+    for (let i = globs.length - 1; i >= 0; i--) {
+      const g = globs[i]
+      g.age += dt
+      const m = g.mesh
+      const dx = player.x - m.position.x
+      const dz = player.z - m.position.z
+      const d = Math.hypot(dx, dz)
+      if (g.age > 0.4 && d < 3.5 && player.hp < PLAYER.hp) {
+        g.vel.x += (dx / d) * 40 * dt
+        g.vel.z += (dz / d) * 40 * dt
+        g.vel.y += (1.1 - m.position.y) * 10 * dt
+      }
+      g.vel.y -= 14 * dt
+      g.vel.multiplyScalar(1 - dt * 1.5)
+      const [nx, nz] = moveCircle(dungeon, m.position.x, m.position.z, m.position.x + g.vel.x * dt, m.position.z + g.vel.z * dt, 0.1)
+      m.position.x = nx
+      m.position.z = nz
+      m.position.y += g.vel.y * dt
+      if (m.position.y < 0.1) {
+        m.position.y = 0.1
+        g.vel.y = Math.abs(g.vel.y) * 0.3
+      }
+      m.rotation.y += dt * 4
+      if (d < 0.7 && g.age > 0.3 && player.hp < PLAYER.hp) {
+        player.hp = Math.min(PLAYER.hp, player.hp + PICKUPS.glob.amount)
+        audio.glob()
+        m.removeFromParent()
+        globs.splice(i, 1)
+      } else if (g.age > 25) {
+        m.removeFromParent()
+        globs.splice(i, 1)
+      }
+    }
+  }
+
+  // ---------- Licht ----------
+  let muzzleT = 0
+  function updateLights(dt) {
+    if (!world) return
+    lightTimer -= dt
+    const torches = world.flames.filter((f) => f.kind === 'torch')
+    if (lightTimer <= 0) {
+      lightTimer = 0.2
+      const byDist = (a, b) => (a.x - player.x) ** 2 + (a.z - player.z) ** 2 - ((b.x - player.x) ** 2 + (b.z - player.z) ** 2)
+      const sorted = [...torches].sort(byDist)
+      torchLights.forEach((l, i) => {
+        l.userData.f = sorted[i] ?? null
+        if (sorted[i]) l.position.set(sorted[i].x, sorted[i].y + 0.05, sorted[i].z)
+      })
+      fogLights = [...world.flames].sort(byDist).slice(0, 7)
+    }
+    for (const l of torchLights) {
+      const f = l.userData.f
+      l.intensity = f ? 20 + Math.sin(time * 11 + f.phase) * 2 + Math.sin(time * 23 + f.phase * 3) * 1.5 : 0
+      if (f) l.position.y = f.y + 0.05 + Math.sin(time * 7 + f.phase) * 0.02
+    }
+    lantern.position.set(player.x, 2.6, player.z)
+    if (lightTimer === 0.2) world.updateLod(player.x, player.z)
+    world.exit.update(dt, time)
+    exitLight.intensity = world.exit.open ? 28 + Math.sin(time * 5) * 8 : 3
+    muzzleT = Math.max(0, muzzleT - dt)
+    muzzleLight.intensity = muzzleT > 0 ? 90 : 0
+    if (muzzleT > 0) muzzleLight.position.copy(camera.position).addScaledVector(forward(), 0.8)
+    // Waffe wird vom nächsten Licht gefärbt
+    const near = torchLights[0].userData.f
+    if (near) {
+      const d = Math.hypot(near.x - player.x, near.z - player.z)
+      viewmodel.setLight(torchLights[0].color, Math.max(0, 1 - d / 9))
+    }
+  }
+
+  const fogLightList = []
+  const flameColor = new THREE.Color(1.0, 0.45, 0.14)
+  const candleColor = new THREE.Color(1.0, 0.6, 0.25)
+  const exitColor = new THREE.Color(1.0, 0.08, 0.03)
+  const muzzleColor = new THREE.Color(1.0, 0.75, 0.4)
+  function collectFogLights() {
+    fogLightList.length = 0
+    for (const f of fogLights) {
+      const torch = f.kind === 'torch'
+      fogLightList.push({ position: f, color: torch ? flameColor : candleColor, intensity: (torch ? 1.3 : 0.25) * (0.9 + Math.sin(time * 11 + f.phase) * 0.1), range: torch ? 7 : 2.5, halo: torch ? 1 : 0.4 })
+    }
+    if (world) {
+      fogLightList.push({ position: { x: world.exit.x, y: 1.2, z: world.exit.z }, color: exitColor, intensity: world.exit.open ? 1.6 : 0.2, range: 6, halo: 0 })
+    }
+    if (muzzleT > 0) fogLightList.unshift({ position: muzzleLight.position, color: muzzleColor, intensity: 3, range: 6, halo: 0 })
+    return fogLightList
+  }
+
+  // ---------- Schleife ----------
+  let raf = 0
+  let last = performance.now()
+  let slowFrames = 0
+
+  function frame(now) {
+    raf = requestAnimationFrame(frame)
+    const rawDt = Math.min(0.05, (now - last) / 1000)
+    last = now
+    if (mode === 'loading') return
+    // Hitstop friert die Welt beim Einschlag ein, Kills mit Nahkampf laufen kurz in Zeitlupe
+    const dt = rawDt * (hitstop > 0 ? 0.03 : slowmo > 0 ? 0.38 : 1)
+    hitstop = Math.max(0, hitstop - rawDt)
+    slowmo = Math.max(0, slowmo - rawDt)
+    updateCamFx(rawDt)
+    time += dt
+    sharedUniforms.uTime.value = time
+
+    if (mode === 'play') {
+      run.time += dt
+      if (reloadRemaining > 0) {
+        reloadRemaining = Math.max(0, reloadRemaining - dt)
+        const w = currentWeapon()
+        if (!reloadRemaining && w.ammo) loaded[w.id] = Math.min(capacity[w.id], weapon.ammo[w.ammo])
+      }
+      // Analytic spring, so camera climb and aim recover identically at low frame rates.
+      const impulse = kickVelocity + 13 * kick
+      const decay = Math.exp(-13 * dt)
+      kick = (kick + impulse * dt) * decay
+      kickVelocity = (kickVelocity - 13 * impulse * dt) * decay
+      updatePlayer(dt)
+      if (firing) fire()
+      hudBoss = updateEnemies(dt)
+      updateProjectiles(dt)
+      updatePickups(dt)
+      updateMelee(dt)
+      if (world?.exit.open && Math.hypot(world.exit.x - player.x, world.exit.z - player.z) < 1.0) {
+        mode = 'fade'
+        fadeT = 0
+        fadeLoaded = false
+        audio.portal()
+        run.score += SCORE.floor * run.floor
+        addFeed(`EBENE GESCHAFFT +${SCORE.floor * run.floor}`, '#ff8a3a')
+      }
+    } else if (mode === 'fade') {
+      fadeT += dt / 1.4
+      if (fadeT >= 0.5 && !fadeLoaded) {
+        fadeLoaded = true
+        run.floor++
+        loadFloor(run.floor)
+      }
+      if (fadeT >= 1) mode = 'play'
+    } else if (mode === 'dead') {
+      deathT += dt
+      updateEnemies(dt)
+    } else if (mode === 'title') {
+      player.yaw += dt * 0.12
+      updateEnemies(0)
+    }
+
+    if (mode !== 'paused') {
+      scene.updateMatrixWorld()
+      // Stoff: Kugeln an den Oberschenkeln der Figuren, Lumpen weit weg schlafen
+      for (const e of enemies) {
+        if (e.removed) continue
+        const far = Math.hypot(e.x - player.x, e.z - player.z) > 18
+        for (const r of e.rags) {
+          if (!r.anchor) continue
+          r.asleep = far
+          r.spheres.length = 0
+          for (const n of ['legUL', 'legUR']) {
+            const p = e.parts[n]
+            if (p.severed) continue
+            p.pivot.localToWorld(tmpV.set(0, -0.2 * e.def.scale, 0))
+            r.spheres.push({ x: tmpV.x, y: tmpV.y, z: tmpV.z, r: 0.1 * e.def.scale })
+          }
+        }
+      }
+      physics.step(dt)
+      fragments.update(dt, dungeon)
+      pieces.update(dt)
+      cloth.update(dt, time)
+      blood.update(dt, time)
+      updateLights(dt)
+      life.update(dt, time, player, torchLights.map((l) => (l.userData.f ? l : null)).filter(Boolean))
+    }
+
+    // Kamera
+    const motionDt = mode === 'paused' ? 0 : dt
+    shake = Math.max(0, shake - motionDt * 1.6)
+    impactTime += motionDt
+    hurtFlash = Math.max(0, hurtFlash - dt * 1.8)
+    const speed = mode === 'play' || mode === 'paused' ? travelSpeed : 0
+    const ease = 1 - Math.exp(-motionDt * 12)
+    slideBlend += ((slideTime > 0 ? 1 : 0) - slideBlend) * ease
+    const running = sprinting && speed > 1 && slideTime <= 0 && time >= weapon.nextFire && !viewmodel.switching && reloadRemaining <= 0
+    sprintBlend = THREE.MathUtils.damp(sprintBlend, running ? 1 : 0, running ? 10 : 13, motionDt)
+    const turnRate = lookDX / Math.max(dt, 0.001)
+    const lean = THREE.MathUtils.clamp(-lateralSpeed * 0.004 - turnRate * 0.000012, -0.065, 0.065)
+    turnLean += (lean - turnLean) * ease
+    const stepping = speed > 0.25 && slideTime <= 0 && player.dashT <= 0
+    if (stepping) stride = (stride + speed * motionDt * Math.PI / 2.1) % (2 * Math.PI)
+    const weight = stepping ? Math.min(1, speed / PLAYER.speed) * (0.32 + 0.68 * sprintBlend) : 0
+    gait = THREE.MathUtils.damp(gait, weight, 9, motionDt)
+    const step = Math.sin(stride)
+    const tw = meleeTwist()
+    // Schrittstöße (Bodycam): jeder Fußaufsatz ruckt Blick und Neigung, abwechselnd links/rechts
+    const stepIdx = Math.floor(stride / Math.PI)
+    if (stepping && stepIdx !== bodycam.step) {
+      // jeder Schritt anders hart, mit zufälliger Seitenkomponente
+      const hard = (0.3 + 0.45 * sprintBlend) * (0.8 + Math.random() * 0.4)
+      camFx.pitch.v += (0.7 + Math.random() * 0.35) * hard
+      camFx.roll.v += bodycam.side * (1.2 + Math.random() * 0.8) * hard + (Math.random() - 0.5) * 0.8 * hard
+      camFx.yaw.v += (bodycam.side * 0.5 + (Math.random() - 0.5) * 0.8) * hard
+      bodycam.side *= -1
+    }
+    bodycam.step = stepIdx
+    // Handkamera-Wackeln: ruhig im Stand, unruhig beim Gehen, kräftig beim Rennen; Jolt = schnelles Zittern
+    const tt = time
+    const hand = mode === 'play' || mode === 'paused' ? 0.004 + 0.012 * gait + 0.026 * sprintBlend + 0.018 * slideBlend : 0.003
+    const rate = 1.8 + 1.4 * sprintBlend + 0.8 * gait // beim Rennen etwas unruhiger, aber weich
+    const fast = bodycam.jolt * 0.04
+    const bcPitch = fbm(tt * rate, 11) * hand + vnoise(tt * 27 + 5) * fast + bodycam.lagPitch.x
+    const bcYaw = fbm(tt * rate * 0.8, 37) * hand * 0.9 + vnoise(tt * 23 + 61) * fast * 0.8 + bodycam.lagYaw.x
+    const bcRoll = fbm(tt * rate * 0.7, 83) * hand * 1.5 + vnoise(tt * 19 + 97) * fast * 1.3 - bodycam.lagYaw.x * 0.6
+    let eye = PLAYER.eye - slideBlend * 0.78 + gait * (0.024 * Math.cos(2 * stride) - 0.004 * Math.cos(4 * stride))
+    let roll = turnLean + gait * 0.026 * Math.sin(stride - 0.18) + slideBlend * 0.035 + tw.roll + camFx.roll.x * 0.2 + bcRoll
+    const side = step * gait * 0.029 - tw.roll * 0.5
+    const pitchBob = Math.sin(2 * stride - 0.45) * gait * 0.014
+    if (mode === 'dead') {
+      const k = Math.min(1, deathT * 1.6)
+      eye = PLAYER.eye - k * k * 1.35
+      roll = k * 0.6
+    }
+    camera.position.set(player.x + Math.cos(player.yaw) * side + Math.sin(impactTime * 38) * shake * 0.036, eye + Math.sin(impactTime * 51) * shake * 0.044, player.z - Math.sin(player.yaw) * side)
+    camera.rotation.set(player.pitch + kick + pitchBob + tw.pitch + camFx.pitch.x * 0.2 + bcPitch + shake * 0.035 * Math.cos(impactTime * 47), player.yaw + gait * 0.007 * Math.cos(stride) + tw.yaw + camFx.yaw.x * 0.16 + bcYaw, roll)
+    if (debugCam) {
+      camera.position.copy(debugCam.pos())
+      camera.lookAt(debugCam.target())
+    }
+    // FOV: Schlag reißt das Bild auf, Treffer zieht zusammen, Aufladen verengt den Blick
+    const fov = 76 + camFx.fov.x * 0.05 - melee.charge * 5
+    if (Math.abs(camera.fov - fov) > 0.01) {
+      camera.fov = fov
+      camera.updateProjectionMatrix()
+    }
+
+    // Probe from the neutral grip so folding the model cannot clear its own wall test.
+    const reach = currentWeapon().melee ? 1.15 + 0.12 * (currentWeapon().weight ?? 1) : weapon.cur === 1 ? 1.35 : 0.96
+    const horizontal = Math.max(0.3, Math.cos(player.pitch))
+    const probe = (off, len) => castRay(dungeon, player.x + 0.15 * Math.cos(player.yaw), player.z - 0.15 * Math.sin(player.yaw), -Math.sin(player.yaw + off), -Math.cos(player.yaw + off), len * horizontal) / horizontal
+    const clearance = Math.min(probe(0, reach), probe(-0.55, reach * 0.8) / 0.8)
+    const tuck = firing || melee.phase !== 'idle' || reloadRemaining > 0 || time < weapon.nextFire ? 0 : 1 - THREE.MathUtils.smoothstep(clearance, 0.34, reach)
+    viewmodel.update(motionDt, { lookDX, lookDY, speed, firing, sprint: sprintBlend, slide: slideBlend, stride, gait, tuck, melee: meleeView() })
+    viewmodel.scene.visible = mode === 'play' || mode === 'fade' || mode === 'paused'
+    lookDX = 0
+    lookDY = 0
+
+    post.update(time, collectFogLights(), { windows: world?.nearbyWindows, hurt: hurtFlash, lowHp: mode === 'play' && player.hp < 30 ? 1 : 0, death: mode === 'dead' ? Math.min(1, deathT) : 0, impact: impactFx })
+    post.render()
+
+    // dynamische Auflösung
+    if (rawDt > 0.024) slowFrames++
+    else slowFrames = Math.max(0, slowFrames - 1)
+    if (slowFrames > 40 && resScale > 0.55) {
+      resScale = Math.max(0.55, resScale - 0.1)
+      slowFrames = 0
+      resize()
+    }
+
+    hudTimer -= rawDt
+    if (hudTimer <= 0) emitHud()
+  }
+
+  function emitHud() {
+    hudTimer = 0.07
+    if (!run) return
+    const w = currentWeapon()
+    while (feed.length && feed[feed.length - 1].until < time) feed.pop()
+    onHud?.({
+      mode,
+      hp: Math.ceil(player.hp),
+      maxHp: PLAYER.hp,
+      floor: run.floor,
+      score: run.score,
+      kills: run.kills,
+      severs: run.severs,
+      decaps: run.decaps,
+      explodes: run.explodes,
+      time: Math.round(run.time),
+      left: enemies.filter((e) => e.alive && !e.removed).length,
+      need: Math.max(0, Math.ceil(run.totalFloor * EXIT_RATIO) - run.killedFloor),
+      exitOpen: !!world?.exit.open,
+      weapon: { id: w.id, name: w.name, ammo: w.ammo ? loaded[w.id] : null, reserve: w.ammo ? weapon.ammo[w.ammo] - loaded[w.id] : 0, max: w.ammo ? AMMO_MAX[w.ammo] : null },
+      weapons: WEAPONS.map((x) => ({ id: x.id, slot: x.slot, name: x.name, owned: weapon.owned.has(x.id), active: x.id === w.id })),
+      feed: feed.map((f) => ({ text: f.text, color: f.color, id: f.id })),
+      message: message && message.until > time ? message.text : null,
+      hurt: hurtFlash,
+      hurtDir: hurtDir && hurtDir.until > time ? hurtDir.angle : null,
+      dashReady: player.dashCd <= 0,
+      movement: slideTime > 0 ? 'SLIDE' : sprinting ? 'SPRINT' : 'DASH',
+      charge: melee.phase === 'charge' ? melee.charge : 0,
+      meleeId,
+      boss: hudBoss,
+      fade: mode === 'fade' ? 1 - Math.abs(fadeT - 0.5) * 2 : 0,
+      best: best.score,
+      bestFloor: best.floor,
+      result,
+    })
+  }
+
+  // ---------- Größe ----------
+  function resize() {
+    const parent = canvas.parentElement
+    const cw = Math.max(1, parent?.clientWidth || canvas.clientWidth || 800)
+    const ch = Math.max(1, parent?.clientHeight || canvas.clientHeight || 450)
+    renderer.setPixelRatio(resScale)
+    renderer.setSize(cw, ch, false)
+    post.composer.setPixelRatio(resScale)
+    post.setSize(cw, ch)
+    camera.aspect = cw / ch
+    camera.updateProjectionMatrix()
+    viewmodel.camera.aspect = cw / ch
+    viewmodel.camera.updateProjectionMatrix()
+  }
+  const ro = new ResizeObserver(resize)
+  if (canvas.parentElement) ro.observe(canvas.parentElement)
+  resize()
+
+  // ---------- Laden ----------
+  let destroyed = false
+  ;(async () => {
+    onLoading?.(0)
+    await preloadWorld((p) => onLoading?.(p * 0.7))
+    let i = 0
+    for (const type of ['ghoul', 'spitter', 'brute', 'butcher']) {
+      enemyTemplate(type)
+      onLoading?.(0.7 + (++i / 4) * 0.25)
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    if (destroyed) return
+    viewmodel.prepareEnv(renderer)
+    newRun()
+    loadFloor(1)
+    // Shader vorab übersetzen (kein Ruckeln beim ersten Treffer)
+    renderer.compile(scene, camera)
+    onLoading?.(1)
+    mode = 'title'
+    emitHud(true)
+  })()
+  raf = requestAnimationFrame(frame)
+
+  return {
+    start() {
+      audio.unlock()
+      if (mode === 'title') {
+        mode = 'play'
+        say('EBENE 1 – SCHLACHTE DICH DURCH', 2.5)
+      } else if (mode === 'paused') mode = 'play'
+      emitHud(true)
+    },
+    restart() {
+      if (mode === 'loading') return
+      audio.unlock()
+      seed = (Math.random() * 1e9) >>> 0
+      newRun()
+      loadFloor(1)
+      mode = 'play'
+      emitHud(true)
+    },
+    pause() {
+      if (mode === 'play') {
+        mode = 'paused'
+        firing = false
+        keys.clear()
+        emitHud(true)
+      }
+    },
+    togglePause() {
+      if (mode === 'play') this.pause()
+      else if (mode === 'paused') this.start()
+    },
+    get mode() {
+      return mode
+    },
+    setKey(code, down) {
+      if (down) keys.add(code)
+      else keys.delete(code)
+    },
+    look(dx, dy) {
+      if (mode !== 'play' && mode !== 'fade') return
+      player.yaw -= dx * 0.0024
+      player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - dy * 0.0024))
+      lookDX += dx
+      lookDY += dy
+    },
+    setFiring(v) {
+      if (currentWeapon().melee) {
+        firing = false
+        if (v) meleePress()
+        else meleeRelease()
+        return
+      }
+      firing = v && mode === 'play'
+      if (firing) fire()
+    },
+    /** Nahkampfwaffe aus dem Loadout übernehmen (wirkt sofort im Titel, sonst beim nächsten Run) */
+    setLoadout(id) {
+      if (!MELEE[id] || (mode !== 'title' && mode !== 'dead')) return
+      meleeId = id
+      WEAPONS = weaponSet(id)
+      weapon.owned.delete(WEAPONS[0].id)
+      for (const k of Object.keys(MELEE)) weapon.owned.delete(k)
+      weapon.owned.add(id)
+      weapon.cur = 0
+      weapon.blood = 0
+      viewmodel.setMelee(id)
+      viewmodel.setWeapon('melee')
+      emitHud(true)
+    },
+    dash,
+    slide,
+    reload,
+    toggleLight() { if (mode === 'play') flashlight.visible = !flashlight.visible },
+    selectSlot,
+    cycleWeapon,
+    debug: {
+      player,
+      weapon,
+      melee,
+      get dungeon() {
+        return dungeon
+      },
+      setCam(v) {
+        debugCam = v
+      },
+      setPose(v) {
+        debugView = v
+      },
+      meleePress,
+      meleeRelease,
+      fire,
+      get enemies() {
+        return enemies
+      },
+      get pieces() {
+        return pieces
+      },
+      renderer,
+      scene,
+      camera,
+      post,
+      viewmodel,
+    },
+    destroy() {
+      destroyed = true
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+      clearFloor()
+      fragments.dispose()
+      blood.dispose()
+      life.dispose()
+      post.dispose()
+      viewmodel.dispose()
+      audio.dispose()
+      for (const g of [globGeo, bileGeo, crateGeo, crossGeo]) g.dispose()
+      for (const m of [globMat, bileMat, crossMat, ...Object.values(crateMats)]) m.dispose()
+      for (const m of Object.values(mats)) m.dispose()
+      scene.environment?.dispose()
+      disposeWorldLibrary()
+      disposeEnemyTemplates()
+      disposeCritterAssets()
+      disposeClothMaterials()
+      disposePbrTextures()
+      renderer.dispose()
+    },
+  }
+}

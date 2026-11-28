@@ -24,7 +24,8 @@
     "test:zombies": "node --test \"tests/zombies/*.test.mjs\"",
     "test:farm": "node --test \"tests/farm/*.test.mjs\"",
     "test:underworld": "node --test \"tests/underworld/*.test.mjs\"",
-    "test:slice": "node --test \"tests/slice/*.test.mjs\""
+    "test:slice": "node --test \"tests/slice/*.test.mjs\"",
+    "test:crawler": "node --test \"tests/crawler/*.test.mjs\""
   },
   "dependencies": {
     "@fontsource-variable/pixelify-sans": "^5.3.0",

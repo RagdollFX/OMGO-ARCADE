@@ -36,6 +36,4 @@ dist-artifact
 public/thumbs/
 dist-pages
 
-# Kommerzielle Menü-Songs: nur lokal, nicht im (öffentlichen) Repository
-src/components/arcade/menu-music/Vigilant - Between Planets.mp3
-src/components/arcade/menu-music/Y2Mate.is*
+

@@ -5,7 +5,8 @@
 -->
 <script setup>
 import { ref, computed, nextTick, onMounted } from 'vue'
-import { account, login, register, retryConnection, loginAsGuest } from './core/account.js'
+import { account, login, register, retryConnection, loginAsGuest, connectToServer } from './core/account.js'
+import { CAN_CHOOSE_SERVER, arenaServer, normalizeServer } from './core/hosting.js'
 import SynthwaveBackdrop from './SynthwaveBackdrop.vue'
 
 const mode = ref('login') // login | register
@@ -15,17 +16,41 @@ const password2 = ref('')
 const busy = ref(false)
 const error = ref('')
 const nameRef = ref(null)
+const serverRef = ref(null)
+
+// Nur GitHub Pages: Adresse des Arena-Servers (z. B. der Cloudflare-Link aus OMGO-Arena-online.bat)
+const currentServer = arenaServer()
+const server = ref(currentServer ? `https://${new URL(currentServer).host}` : '')
+const serverValid = computed(() => !CAN_CHOOSE_SERVER || !!normalizeServer(server.value))
+const serverHint = computed(() => {
+  if (!CAN_CHOOSE_SERVER) return ''
+  if (!server.value.trim()) return 'Für Login und Multiplayer: Server-Link eintragen (z. B. https://…trycloudflare.com)'
+  if (!normalizeServer(server.value)) return 'Ungültige Server-Adresse'
+  if (location.protocol === 'https:' && normalizeServer(server.value).startsWith('ws:')) return 'Die Seite läuft über HTTPS – der Server-Link muss mit https:// beginnen'
+  return ''
+})
+const serverArg = () => (CAN_CHOOSE_SERVER ? server.value : undefined)
+
+function playAsGuest() {
+  loginAsGuest(CAN_CHOOSE_SERVER && server.value.trim() ? server.value : undefined)
+}
+
+function reconnect() {
+  if (CAN_CHOOSE_SERVER && serverValid.value) connectToServer(server.value)
+  else retryConnection()
+}
 
 const USERNAME_RE = /^[A-Za-z0-9_.-]{3,16}$/
 const PASSWORD_MIN = 8
 
 const canSubmit = computed(() => {
-  if (busy.value || !username.value.trim() || !password.value) return false
+  if (busy.value || !username.value.trim() || !password.value || !serverValid.value) return false
   if (mode.value === 'register') return USERNAME_RE.test(username.value.trim()) && password.value.length >= PASSWORD_MIN && password.value === password2.value
   return true
 })
 
 const hint = computed(() => {
+  if (serverHint.value) return serverHint.value
   if (mode.value !== 'register') return ''
   const name = username.value.trim()
   if (name && !USERNAME_RE.test(name)) return 'Name: 3–16 Zeichen (A–Z, 0–9, . _ -)'
@@ -47,8 +72,8 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    if (mode.value === 'register') await register(username.value.trim(), password.value)
-    else await login(username.value.trim(), password.value)
+    if (mode.value === 'register') await register(username.value.trim(), password.value, serverArg())
+    else await login(username.value.trim(), password.value, serverArg())
     // Erfolg: die Seite lädt neu
   } catch (err) {
     error.value = err.message
@@ -56,7 +81,7 @@ async function submit() {
   }
 }
 
-onMounted(() => nameRef.value?.focus())
+onMounted(() => (CAN_CHOOSE_SERVER && !server.value ? serverRef.value : nameRef.value)?.focus())
 </script>
 
 <template>
@@ -68,9 +93,16 @@ onMounted(() => nameRef.value?.focus())
       <div class="gate__title">SERVER OFFLINE</div>
       <p class="gate__text">
         Der Arcade-Server ist gerade nicht erreichbar. Dein Fortschritt liegt dort – ohne Server kann nicht gespielt werden.
+        <template v-if="CAN_CHOOSE_SERVER">Hat sich der Link geändert? Trag den neuen ein.</template>
       </p>
-      <button type="button" class="gate__btn" @click="retryConnection">ERNEUT VERSUCHEN</button>
-      <button type="button" class="gate__link" @click="loginAsGuest">Als Gast spielen (Fortschritt nur in diesem Browser)</button>
+      <label v-if="CAN_CHOOSE_SERVER" class="gate__field" @keydown.stop>
+        <span>SERVER</span>
+        <input v-model="server" name="server" placeholder="https://….trycloudflare.com" spellcheck="false" autocapitalize="off" @keydown.enter="reconnect" />
+      </label>
+      <button type="button" class="gate__btn" :disabled="!serverValid" @click="reconnect">
+        {{ CAN_CHOOSE_SERVER && server.trim() && normalizeServer(server) !== currentServer ? 'VERBINDEN' : 'ERNEUT VERSUCHEN' }}
+      </button>
+      <button type="button" class="gate__link" @click="loginAsGuest()">Als Gast spielen (Fortschritt nur in diesem Browser)</button>
     </div>
 
     <form v-else class="gate__panel" autocomplete="on" @submit.prevent="submit" @keydown.stop>
@@ -83,6 +115,17 @@ onMounted(() => nameRef.value?.focus())
         }}
       </p>
 
+      <label v-if="CAN_CHOOSE_SERVER" class="gate__field">
+        <span>SERVER</span>
+        <input
+          ref="serverRef"
+          v-model="server"
+          name="server"
+          placeholder="https://….trycloudflare.com"
+          spellcheck="false"
+          autocapitalize="off"
+        />
+      </label>
       <label class="gate__field">
         <span>BENUTZERNAME</span>
         <input
@@ -123,7 +166,7 @@ onMounted(() => nameRef.value?.focus())
       <button v-else type="button" class="gate__link" @click="switchMode('login')">Schon registriert? Anmelden</button>
 
       <div class="gate__or">ODER</div>
-      <button type="button" class="gate__btn gate__btn--guest" :disabled="busy" @click="loginAsGuest">ALS GAST SPIELEN</button>
+      <button type="button" class="gate__btn gate__btn--guest" :disabled="busy" @click="playAsGuest">ALS GAST SPIELEN</button>
       <p class="gate__hint">Als Gast wird dein Fortschritt nur in diesem Browser gespeichert.</p>
     </form>
   </div>

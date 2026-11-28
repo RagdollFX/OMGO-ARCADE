@@ -16,7 +16,7 @@
 // Gast (loginAsGuest): ohne Account, Spielername „Gast“ (im Multiplayer nummeriert der Server mehrere Gäste
 // einer Lobby durch). Der Fortschritt liegt dann nur im localStorage dieses Browsers, nie in der Datenbank.
 import { reactive } from 'vue'
-import { HAS_ARENA_SERVER } from './hosting.js'
+import { HAS_ARENA_SERVER, CAN_CHOOSE_SERVER, arenaServer, normalizeServer, setArenaServer } from './hosting.js'
 
 const TOKEN_KEY = 'omg-arcade-auth'
 const GUEST_KEY = 'omg-arcade-guest'
@@ -43,11 +43,10 @@ const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('
 channel?.unref?.() // Node (Tests): hält den Prozess nicht am Leben
 
 // ---------- Server-Adresse ----------
-/** Gleiche Adresse wie die Seite; mit VITE_ARENA_SERVER (wss://host/warfare-ws) der Host daraus. */
-export function apiBase() {
-  const env = import.meta.env?.VITE_ARENA_SERVER
-  if (env) {
-    const u = new URL(env)
+/** Gleiche Adresse wie die Seite; mit eigener Server-Adresse (wss://host/warfare-ws, hosting.js) der Host daraus. */
+export function apiBase(server = arenaServer()) {
+  if (server) {
+    const u = new URL(server)
     return `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`
   }
   return ''
@@ -104,13 +103,13 @@ class ApiError extends Error {
   }
 }
 
-async function api(path, { method = 'GET', body, timeout = 8000, keepalive = false } = {}) {
+async function api(path, { method = 'GET', body, timeout = 8000, keepalive = false, server } = {}) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeout)
-  const token = authToken()
+  const token = server === undefined ? authToken() : null // anderer Server: das alte Token gilt dort nicht
   let res
   try {
-    res = await fetch(`${apiBase()}/arcade-api/${path}`, {
+    res = await fetch(`${apiBase(server)}/arcade-api/${path}`, {
       method,
       headers: {
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -121,7 +120,12 @@ async function api(path, { method = 'GET', body, timeout = 8000, keepalive = fal
       keepalive,
     })
   } catch {
-    throw new ApiError('Arcade-Server nicht erreichbar. Läuft der Server (OMGO-Arena-online.bat bzw. npm run arena)?', 0)
+    throw new ApiError(
+      CAN_CHOOSE_SERVER
+        ? 'Server nicht erreichbar. Stimmt die Adresse und läuft OMGO-Arena-online.bat?'
+        : 'Arcade-Server nicht erreichbar. Läuft der Server (OMGO-Arena-online.bat bzw. npm run arena)?',
+      0,
+    )
   } finally {
     clearTimeout(timer)
   }
@@ -138,13 +142,14 @@ async function api(path, { method = 'GET', body, timeout = 8000, keepalive = fal
 // ---------- Start ----------
 /** Vor app.mount() aufrufen. Wirft nie – ohne Server startet die App einfach ohne Login. */
 export async function initAccount() {
-  // Statische Version ohne Arena-Server (Artifact, GitHub Pages ohne VITE_ARENA_SERVER): direkt als Gast
-  if (!HAS_ARENA_SERVER) {
+  // Artifact: nie ein Server → direkt als Gast. GitHub Pages ohne Server-Adresse: Login zeigen (dort kann man
+  // die Adresse eintragen) oder weiter als Gast, wenn schon als Gast gespielt wurde.
+  if (!HAS_ARENA_SERVER && !CAN_CHOOSE_SERVER) {
     account.user = { id: null, username: GUEST_NAME, guest: true }
     account.status = 'ready'
     return
   }
-  if (!authToken()) {
+  if (!HAS_ARENA_SERVER || !authToken()) {
     if (guestFlag()) account.user = { id: null, username: GUEST_NAME, guest: true }
     account.status = 'ready'
     return
@@ -185,22 +190,39 @@ function reloadIntoArcade() {
   location.reload()
 }
 
-export async function register(username, password) {
-  const { token } = await api('register', { method: 'POST', body: { username, password } })
+/**
+ * Server-Adresse aus dem Login-Feld (nur GitHub Pages): undefined = die aktuelle nutzen, sonst die neue
+ * (wss://host/warfare-ws). Wirft bei leerer oder ungültiger Eingabe.
+ */
+function chosenServer(input) {
+  if (!CAN_CHOOSE_SERVER || input === undefined) return undefined
+  const v = normalizeServer(input)
+  if (!v) throw new ApiError(v === null ? 'Ungültige Server-Adresse.' : 'Bitte die Server-Adresse eintragen.', 0)
+  return v === arenaServer() ? undefined : v
+}
+
+async function authenticate(path, username, password, serverInput) {
+  const server = chosenServer(serverInput)
+  const { token } = await api(path, { method: 'POST', body: { username, password }, server })
+  if (server) setArenaServer(server)
   setToken(token)
   setGuestFlag(false)
   reloadIntoArcade()
 }
 
-export async function login(username, password) {
-  const { token } = await api('login', { method: 'POST', body: { username, password } })
-  setToken(token)
-  setGuestFlag(false)
+export const register = (username, password, server) => authenticate('register', username, password, server)
+export const login = (username, password, server) => authenticate('login', username, password, server)
+
+/** Nur GitHub Pages: andere Server-Adresse übernehmen und neu verbinden (lädt die Seite neu). */
+export function connectToServer(input) {
+  setArenaServer(input)
   reloadIntoArcade()
 }
 
 /** Ohne Account spielen: Fortschritt nur im localStorage dieses Browsers. */
-export function loginAsGuest() {
+export function loginAsGuest(server) {
+  // Gast mit Server-Adresse: Fortschritt lokal, Multiplayer über diesen Server
+  if (CAN_CHOOSE_SERVER && server !== undefined && normalizeServer(server) !== null) setArenaServer(server)
   setToken(null)
   setGuestFlag(true)
   reloadIntoArcade()
