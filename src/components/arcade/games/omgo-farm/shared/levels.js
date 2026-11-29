@@ -1,9 +1,11 @@
 // Farm-Level: Erfahrung (XP) gibt es für Ernte, Tierprodukte, Hofprodukte und vor allem für Aufträge.
 // Jedes Level zahlt einen Taler-Bonus aus und schaltet Pflanzen, Gebäude, Geräte oder Land frei
 // (minLevel in crops.js, economy.js, processing.js, world.js – Übersicht in unlocks.js).
+// Außerdem wächst mit dem Level die Zahl erlaubter Beete (bedLimit).
 //
-// Bewusst ohne Abhängigkeiten zu anderen Spielmodulen, damit Ernte, Geräte und Aufträge XP vergeben
-// können, ohne Import-Zyklen zu erzeugen.
+// Bewusst ohne Abhängigkeiten zu anderen Spielmodulen (nur die Config), damit Ernte, Geräte und Aufträge
+// XP vergeben können, ohne Import-Zyklen zu erzeugen.
+import { BEDS } from './config.js'
 
 export const LEVEL_MAX = 30
 
@@ -25,6 +27,12 @@ export function levelProgress(xp = 0) {
   const b = xpForLevel(level + 1)
   return { level, cur: xp - a, need: b - a, frac: (xp - a) / (b - a) }
 }
+
+/** Höchstzahl an Beeten auf diesem Level */
+export const bedLimit = (level) => Math.min(BEDS.max, BEDS.start + BEDS.perLevel * (level - 1))
+export const bedCount = (state) => Object.keys(state.soil ?? {}).length
+/** Wie viele Beete dürfen noch gehackt werden? */
+export const bedsFree = (state) => Math.max(0, bedLimit(levelOf(state.xp ?? 0)) - bedCount(state))
 
 /** Taler-Bonus beim Erreichen eines Levels */
 export const levelCoins = (level) => 50 * level

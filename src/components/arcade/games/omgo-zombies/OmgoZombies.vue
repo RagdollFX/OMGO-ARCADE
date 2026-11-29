@@ -1,13 +1,12 @@
 <!--
-  OMGO ZOMBIES: endloser Top-down-Arena-Shooter mit Roguelike-Build. Zombies geben XP, jedes Level-up
-  bietet drei Upgrade-Karten (Werte, neue Waffen, Waffenstufen, Evolutionen, Mastery).
-  Alle 10 Wellen ein Boss (der Koloss), der eine zusätzliche Upgrade-Auswahl hinterlässt.
-  Spiellogik und three.js-Darstellung in engine.js, Build-Logik in progression.js,
-  Balancing in config.js, Bestenliste/Skins in records.js.
+  OMGO ZOMBIES: endloser Top-down-Arena-Shooter mit Roguelike-Build. Vor dem Run wählt man eine Waffe.
+  Zombies geben XP, jedes Level-up bietet 5 Karten aus 25 Upgrade-Bäumen und Synergien,
+  Level 20 die Waffen-Evolution (1 aus 3). Alle 10 Wellen ein Boss (der Koloss), der ein Relikt hinterlässt.
+  Spiellogik und three.js-Darstellung in engine.js, Katalog in upgrades.js, Stat-Formel und Karten in
+  progression.js, Balancing in config.js, Bestenliste/Skins in records.js.
 
   Steuerung: WASD/Pfeile laufen, Maus zielt, Linksklick (halten) schießt, Rechtsklick/F stellt eine
-  Barrikade auf, 1–2/Q/E/Mausrad wechselt die Waffe, R lädt nach, P pausiert.
-  Level-up: 1–3 oder Klick wählt eine Karte.
+  Barrikade auf, R lädt nach, P pausiert. Waffenwahl: 1–7, Level-up: 1–5 oder Klick.
 -->
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
@@ -26,9 +25,18 @@ const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown
 
 const hpRatio = computed(() => (hud.value ? Math.min(1, hud.value.hp / hud.value.maxHp) : 1))
 const xpRatio = computed(() => (hud.value ? Math.min(1, hud.value.xp / hud.value.xpNext) : 0))
-const showHelp = computed(() => hud.value && hud.value.wave <= 1 && hud.value.kills < 6 && !hud.value.over && !hud.value.choice)
-const replacing = computed(() => hud.value?.choice?.replace != null)
-const replaceCard = computed(() => (replacing.value ? hud.value.choice.cards[hud.value.choice.replace] : null))
+const showHelp = computed(() => hud.value && !hud.value.select && hud.value.wave <= 1 && hud.value.kills < 6 && !hud.value.over && !hud.value.choice)
+const choiceTitle = computed(() => {
+  const c = hud.value?.choice
+  if (!c) return ''
+  return c.source === 'boss' ? 'BOSS-BELOHNUNG' : c.source === 'evolution' ? 'EVOLUTION!' : `LEVEL ${hud.value.level}!`
+})
+const choiceSub = computed(() => {
+  const c = hud.value?.choice
+  if (!c) return ''
+  const base = c.source === 'boss' ? 'Wähle ein Relikt' : c.source === 'evolution' ? 'Wähle die Evolution deiner Waffe' : 'Wähle ein Upgrade'
+  return c.more ? `${base} · noch ${c.more} danach` : base
+})
 
 function onKeyDown(event) {
   const h = hud.value
@@ -37,21 +45,21 @@ function onKeyDown(event) {
     game?.setKey(event.code, true)
     return
   }
-  // Level-up-Auswahl hat Vorrang
-  if (h?.choice) {
-    const digit = /^Digit([1-3])$/.exec(event.code)
-    if (digit) {
-      const n = Number(digit[1])
-      if (replacing.value) {
-        if (n <= h.weapons.length) game?.chooseReplace(n - 1)
-      } else game?.chooseCard(n - 1)
+  // Waffenwahl und Level-up-Auswahl haben Vorrang
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)
+  if (h?.select) {
+    if (digit && h.select[digit[1] - 1]) game?.chooseWeapon(h.select[digit[1] - 1].id)
+    else if (event.code === 'Enter' || event.code === 'Space') {
+      event.preventDefault()
+      game?.chooseWeapon((h.select.find((w) => w.last) ?? h.select[0]).id)
     }
     return
   }
-  if (/^Digit[1-2]$/.test(event.code)) game?.selectSlot(Number(event.code.slice(5)))
-  else if (event.code === 'KeyQ') game?.cycleWeapon(-1)
-  else if (event.code === 'KeyE') game?.cycleWeapon(1)
-  else if (event.code === 'KeyF') game?.placeBarricade()
+  if (h?.choice) {
+    if (digit) game?.chooseCard(Number(digit[1]) - 1)
+    return
+  }
+  if (event.code === 'KeyF') game?.placeBarricade()
   else if (event.code === 'KeyP') game?.togglePause()
   else if (event.code === 'KeyR') {
     if (h?.over) game?.restart()
@@ -66,10 +74,10 @@ function onKeyDown(event) {
 // ESC: während eines Runs pausieren bzw. die Waffenwahl abbrechen statt den Arcade-Dialog zu schließen
 function onKeyCapture(event) {
   if (event.key !== 'Escape' || !hud.value || hud.value.over) return
+  if (hud.value.select) return
   event.stopImmediatePropagation()
   event.preventDefault()
-  if (replacing.value) game?.cancelReplace()
-  else if (!hud.value.choice) game?.togglePause()
+  if (!hud.value.choice) game?.togglePause()
 }
 
 function onKeyUp(event) {
@@ -95,13 +103,6 @@ function onPointerDown(event) {
 
 function onPointerUp() {
   game?.setFiring(false)
-}
-
-let wheelLock = 0
-function onWheel(event) {
-  if (Math.abs(event.deltaY) < 10 || Date.now() < wheelLock) return
-  wheelLock = Date.now() + 120
-  game?.cycleWeapon(Math.sign(event.deltaY))
 }
 
 function onBlur() {
@@ -138,7 +139,6 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       @pointerdown.prevent="onPointerDown"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
-      @wheel.prevent="onWheel"
       @contextmenu.prevent
     />
 
@@ -147,7 +147,17 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div class="zombies__status">
         <div class="zombies__hp">
           <div class="zombies__hp-fill" :class="{ 'zombies__hp-fill--low': hpRatio < 0.3 }" :style="{ width: `${hpRatio * 100}%` }" />
-          <span>{{ hud.hp }} / {{ hud.maxHp }} HP</span>
+          <span>{{ hud.hp }} / {{ hud.maxHp }} HP · {{ hud.hearts }}♥</span>
+        </div>
+        <div v-if="hud.defense.shield != null || hud.defense.soulMax || hud.defense.dodge" class="zombies__defense">
+          <span v-if="hud.defense.shield != null" class="zombies__shield" :class="{ 'zombies__shield--up': hud.defense.shield >= 1 }">
+            <v-icon icon="mdi-shield-cross" size="12" />
+            <i :style="{ width: `${hud.defense.shield * 100}%` }" />
+          </span>
+          <span v-if="hud.defense.soulMax" class="zombies__souls">
+            <i v-for="n in hud.defense.soulMax" :key="n" :class="{ on: n <= hud.defense.soul }" />
+          </span>
+          <span v-if="hud.defense.dodge" class="zombies__dodge">AUSWEICHEN {{ hud.defense.dodge }} %</span>
         </div>
         <div class="zombies__xp">
           <span class="zombies__level">LV {{ hud.level }}</span>
@@ -178,39 +188,24 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         <div class="zombies__best zombies__best--wave">BESTE WELLE {{ hud.bestWave }}</div>
       </div>
 
-      <!-- Unten: Waffen und Barrikaden -->
-      <div class="zombies__weapons">
-        <button
-          v-for="w in hud.weapons"
-          :key="w.slot"
-          type="button"
-          class="zombies__weapon"
-          :class="{ 'zombies__weapon--active': w.active, 'zombies__weapon--evo': w.evo, 'zombies__weapon--empty': w.mag === 0 }"
-          :title="w.name"
-          @click="game?.selectSlot(w.slot)"
+      <!-- Unten: Waffe, Barrikaden und aktive Boni -->
+      <div v-if="!hud.select" class="zombies__weapons">
+        <div v-if="hud.buffs.length" class="zombies__buffs">
+          <span v-for="b in hud.buffs" :key="b">{{ b }}</span>
+        </div>
+        <div
+          class="zombies__weapon zombies__weapon--active"
+          :class="{ 'zombies__weapon--evo': hud.weapon.evo, 'zombies__weapon--empty': hud.weapon.mag === 0 }"
+          :title="hud.weapon.name"
         >
-          <span class="zombies__weapon-slot">{{ w.slot }}</span>
-          <span class="zombies__weapon-name">{{ w.name }}</span>
-          <span class="zombies__weapon-level">
-            <i v-for="n in 5" :key="n" :class="{ on: n <= w.level }" />
-          </span>
+          <span class="zombies__weapon-name">{{ hud.weapon.name }}</span>
+          <span v-if="hud.weapon.evo" class="zombies__weapon-evo">{{ hud.weapon.evo }}</span>
           <span class="zombies__weapon-ammo">
-            <template v-if="w.reload != null">NACHLADEN</template>
-            <template v-else>{{ w.mag }}<small>/{{ w.magSize }}</small></template>
+            <template v-if="hud.weapon.reload != null">NACHLADEN</template>
+            <template v-else>{{ hud.weapon.mag }}<small>/{{ hud.weapon.magSize }}</small></template>
           </span>
-          <span v-if="w.reload != null" class="zombies__weapon-reload"><span :style="{ width: `${w.reload * 100}%` }" /></span>
-        </button>
-        <button
-          v-for="n in 2 - hud.weapons.length"
-          :key="`empty-${n}`"
-          type="button"
-          class="zombies__weapon zombies__weapon--locked"
-          title="Neue Waffen gibt es beim Level-up"
-        >
-          <span class="zombies__weapon-slot">{{ hud.weapons.length + n }}</span>
-          <span class="zombies__weapon-name">FREI</span>
-          <span class="zombies__weapon-ammo">—</span>
-        </button>
+          <span v-if="hud.weapon.reload != null" class="zombies__weapon-reload"><span :style="{ width: `${hud.weapon.reload * 100}%` }" /></span>
+        </div>
         <button type="button" class="zombies__weapon zombies__weapon--gadget" title="Barrikade: Rechtsklick oder F" @click="game?.placeBarricade()">
           <span class="zombies__weapon-slot">F</span>
           <span class="zombies__weapon-name">BARRIKADE</span>
@@ -226,52 +221,64 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div v-if="hud.message && !hud.choice" :key="hud.message" class="zombies__message">{{ hud.message }}</div>
 
       <div v-if="showHelp && !hud.banner && !hud.message" class="zombies__help">
-        WASD laufen · Maus zielen · Klick schießen · Rechtsklick/F Barrikade · R nachladen · 1–2 / Mausrad Waffe · P Pause
+        WASD laufen · Maus zielen · Klick schießen (im Schießen langsamer) · Rechtsklick/F Barrikade · R nachladen · P Pause
       </div>
 
-      <!-- Level-up: drei Karten -->
-      <div v-if="hud.choice" class="zombies__overlay zombies__overlay--choice">
-        <div class="zombies__choice-title" :class="{ 'zombies__choice-title--boss': hud.choice.source === 'boss' }">
-          {{ hud.choice.source === 'boss' ? 'BOSS-BELOHNUNG' : `LEVEL ${hud.level}!` }}
+      <!-- Waffenwahl vor dem Run -->
+      <div v-if="hud.select" class="zombies__overlay zombies__overlay--choice">
+        <div class="zombies__choice-title">WÄHLE DEINE WAFFE</div>
+        <div class="zombies__choice-sub">Eine Waffe für den ganzen Run · Evolution ab Level 20</div>
+        <div class="zombies__cards">
+          <button
+            v-for="(w, i) in hud.select"
+            :key="w.id"
+            type="button"
+            class="zombies__card zombies__card--gun"
+            :class="{ 'zombies__card--last': w.last }"
+            @click="game?.chooseWeapon(w.id)"
+          >
+            <span class="zombies__card-key">{{ i + 1 }}</span>
+            <v-icon :icon="w.icon" size="30" class="zombies__card-icon" />
+            <span class="zombies__card-title">{{ w.name }}</span>
+            <span class="zombies__card-text">{{ w.text }}</span>
+            <span class="zombies__gun-stats">
+              <span>SCHADEN</span><b>{{ w.damage }}<template v-if="w.projectiles > 1">×{{ w.projectiles }}</template></b>
+              <span>RATE</span><b>{{ w.rate }}/s</b>
+              <span>MAGAZIN</span><b>{{ w.mag }}</b>
+              <span>NACHLADEN</span><b>{{ w.reload }} s</b>
+              <span>STREUUNG</span><b>{{ w.spread }}°</b>
+              <span>DURCHSCHLAG</span><b>{{ w.pierce }}</b>
+            </span>
+          </button>
         </div>
-        <template v-if="!replacing">
-          <div class="zombies__choice-sub">Wähle ein Upgrade<template v-if="hud.choice.more"> · noch {{ hud.choice.more }} danach</template></div>
-          <div class="zombies__cards">
-            <button
-              v-for="(card, i) in hud.choice.cards"
-              :key="i"
-              type="button"
-              class="zombies__card"
-              :class="`zombies__card--${card.kind}`"
-              @click="game?.chooseCard(i)"
-            >
-              <span class="zombies__card-key">{{ i + 1 }}</span>
-              <span class="zombies__card-tag">{{ card.tag }}</span>
-              <v-icon :icon="card.icon" size="34" class="zombies__card-icon" />
-              <span class="zombies__card-title">{{ card.title }}</span>
-              <span class="zombies__card-text">{{ card.text }}</span>
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <div class="zombies__choice-sub">{{ replaceCard.title }} – welche Waffe ersetzen?</div>
-          <div class="zombies__cards">
-            <button
-              v-for="w in hud.weapons"
-              :key="w.slot"
-              type="button"
-              class="zombies__card zombies__card--replace"
-              @click="game?.chooseReplace(w.slot - 1)"
-            >
-              <span class="zombies__card-key">{{ w.slot }}</span>
-              <span class="zombies__card-tag">STUFE {{ w.level }}</span>
-              <v-icon icon="mdi-swap-horizontal" size="34" class="zombies__card-icon" />
-              <span class="zombies__card-title">{{ w.name }}</span>
-              <span class="zombies__card-text">wird durch {{ replaceCard.title }} ersetzt</span>
-            </button>
-          </div>
-          <v-btn variant="text" color="white" class="zombies__btn" @click="game?.cancelReplace()">Zurück (Esc)</v-btn>
-        </template>
+      </div>
+
+      <!-- Level-up: fünf Karten, Evolution: drei, Boss: drei Relikte -->
+      <div v-if="hud.choice" class="zombies__overlay zombies__overlay--choice">
+        <div class="zombies__choice-title" :class="{ 'zombies__choice-title--boss': hud.choice.source !== 'level' }">
+          {{ choiceTitle }}
+        </div>
+        <div class="zombies__choice-sub">{{ choiceSub }}</div>
+        <div class="zombies__cards">
+          <button
+            v-for="(card, i) in hud.choice.cards"
+            :key="i"
+            type="button"
+            class="zombies__card"
+            :class="`zombies__card--${card.kind}`"
+            :style="{ '--card': card.color }"
+            @click="game?.chooseCard(i)"
+          >
+            <span class="zombies__card-key">{{ i + 1 }}</span>
+            <span class="zombies__card-tag">{{ card.tag }}</span>
+            <v-icon :icon="card.icon" size="32" class="zombies__card-icon" />
+            <span class="zombies__card-title">{{ card.title }}</span>
+            <span class="zombies__card-text">{{ card.text }}</span>
+            <span v-if="card.tier" class="zombies__card-tier">
+              <i v-for="n in 3" :key="n" :class="{ on: n <= card.tier }" />
+            </span>
+          </button>
+        </div>
       </div>
 
       <!-- Pause -->
@@ -280,6 +287,23 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         <div class="zombies__menu">
           <v-btn color="primary" class="zombies__btn" @click="game?.togglePause()">Weiter (P / Esc)</v-btn>
           <v-btn variant="outlined" color="error" class="zombies__btn" @click="game?.giveUp()">Run aufgeben</v-btn>
+        </div>
+        <div v-if="hud.overview" class="zombies__build">
+          <div class="zombies__build-head">
+            {{ hud.overview.weapon }}<template v-if="hud.overview.evolution"> → {{ hud.overview.evolution }}</template>
+          </div>
+          <div v-if="!hud.overview.trees.length" class="zombies__build-empty">Noch keine Upgrades</div>
+          <div class="zombies__build-trees">
+            <div v-for="t in hud.overview.trees" :key="t.id" class="zombies__build-tree" :style="{ '--card': t.color }">
+              <v-icon :icon="t.icon" size="14" />
+              <span class="zombies__build-name">{{ t.name }}</span>
+              <span class="zombies__build-nodes">
+                <i v-for="n in t.nodes" :key="n.name" :class="{ on: n.count }" :title="n.name">{{ n.count > 1 ? n.count : '' }}</i>
+              </span>
+            </div>
+          </div>
+          <div v-if="hud.overview.synergies.length" class="zombies__build-line zombies__build-line--syn">SYNERGIEN: {{ hud.overview.synergies.join(' · ') }}</div>
+          <div v-if="hud.overview.relics.length" class="zombies__build-line zombies__build-line--relic">RELIKTE: {{ hud.overview.relics.join(' · ') }}</div>
         </div>
         <div class="zombies__skins">
           <div class="zombies__skins-title">SKINS</div>
@@ -315,6 +339,23 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <span>BOSSE</span><b>{{ hud.bosses }}</b>
           <span>LEVEL</span><b>{{ hud.level }}</b>
           <span>ZEIT</span><b>{{ clock(hud.runTime) }}</b>
+        </div>
+        <div v-if="hud.overview" class="zombies__build">
+          <div class="zombies__build-head">
+            {{ hud.overview.weapon }}<template v-if="hud.overview.evolution"> → {{ hud.overview.evolution }}</template>
+          </div>
+          <div v-if="!hud.overview.trees.length" class="zombies__build-empty">Noch keine Upgrades</div>
+          <div class="zombies__build-trees">
+            <div v-for="t in hud.overview.trees" :key="t.id" class="zombies__build-tree" :style="{ '--card': t.color }">
+              <v-icon :icon="t.icon" size="14" />
+              <span class="zombies__build-name">{{ t.name }}</span>
+              <span class="zombies__build-nodes">
+                <i v-for="n in t.nodes" :key="n.name" :class="{ on: n.count }" :title="n.name">{{ n.count > 1 ? n.count : '' }}</i>
+              </span>
+            </div>
+          </div>
+          <div v-if="hud.overview.synergies.length" class="zombies__build-line zombies__build-line--syn">SYNERGIEN: {{ hud.overview.synergies.join(' · ') }}</div>
+          <div v-if="hud.overview.relics.length" class="zombies__build-line zombies__build-line--relic">RELIKTE: {{ hud.overview.relics.join(' · ') }}</div>
         </div>
         <div class="zombies__board">
           <div class="zombies__board-title">BESTENLISTE</div>
@@ -546,6 +587,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   bottom: 12px;
   transform: translateX(-50%);
   display: flex;
+  align-items: flex-end;
   gap: 6px;
   max-width: calc(100% - 24px);
   flex-wrap: wrap;
@@ -581,21 +623,8 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   white-space: nowrap;
 }
 
-.zombies__weapon-level {
-  display: flex;
-  gap: 3px;
-}
 
-.zombies__weapon-level i {
-  width: 6px;
-  height: 6px;
-  background: rgba(255, 255, 255, 0.18);
-}
 
-.zombies__weapon-level i.on {
-  background: var(--z-gold);
-  box-shadow: 0 0 6px var(--z-gold);
-}
 
 .zombies__weapon-ammo {
   font-size: 10px;
@@ -634,10 +663,6 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   text-shadow: 0 0 8px var(--z-pink);
 }
 
-.zombies__weapon--locked {
-  opacity: 0.35;
-  cursor: default;
-}
 
 .zombies__weapon--gadget {
   min-width: 86px;
@@ -645,6 +670,216 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 .zombies__weapon--empty .zombies__weapon-ammo {
   color: #ff5a5a;
+}
+
+/* ---------- Verteidigung und Boni ---------- */
+.zombies__defense {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 7px;
+}
+
+.zombies__shield {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 64px;
+  height: 12px;
+  padding-left: 2px;
+  border: 1px solid rgba(255, 229, 138, 0.5);
+  color: rgba(255, 229, 138, 0.6);
+}
+
+.zombies__shield i {
+  position: absolute;
+  left: 18px;
+  bottom: 2px;
+  max-width: 42px;
+  height: 3px;
+  background: rgba(255, 229, 138, 0.5);
+}
+
+.zombies__shield--up {
+  border-color: #ffe58a;
+  color: #ffe58a;
+  box-shadow: 0 0 8px rgba(255, 229, 138, 0.6);
+}
+
+.zombies__shield--up i {
+  background: #ffe58a;
+}
+
+.zombies__souls {
+  display: flex;
+  gap: 3px;
+}
+
+.zombies__souls i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--z-purple);
+  transform: rotate(45deg);
+}
+
+.zombies__souls i.on {
+  background: var(--z-purple);
+  box-shadow: 0 0 6px var(--z-purple);
+}
+
+.zombies__dodge {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.zombies__buffs {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 7px;
+}
+
+.zombies__buffs span {
+  padding: 3px 6px;
+  background: rgba(10, 6, 24, 0.75);
+  border: 1px solid var(--z-cyan);
+  color: var(--z-cyan);
+}
+
+.zombies__weapon-evo {
+  font-size: 6px;
+  color: var(--z-pink);
+  text-shadow: 0 0 8px var(--z-pink);
+}
+
+.zombies__weapon--active {
+  min-width: 150px;
+  cursor: default;
+}
+
+/* ---------- Karten: Stufe, Waffenwahl ---------- */
+.zombies__card-tier {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.zombies__card-tier i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--card);
+}
+
+.zombies__card-tier i.on {
+  background: var(--card);
+  box-shadow: 0 0 6px var(--card);
+}
+
+.zombies__card--synergy {
+  border-width: 3px;
+}
+
+.zombies__card--gun {
+  --card: var(--z-gold);
+}
+
+.zombies__card--last {
+  --card: var(--z-green);
+}
+
+.zombies__gun-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 8px;
+  width: 100%;
+  margin-top: auto;
+  font-size: 6px;
+  text-align: left;
+}
+
+.zombies__gun-stats span {
+  opacity: 0.6;
+}
+
+.zombies__gun-stats b {
+  color: var(--card);
+  font-weight: normal;
+  text-align: right;
+}
+
+/* ---------- Build-Übersicht ---------- */
+.zombies__build {
+  width: min(560px, 100%);
+  padding: 10px 12px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 7px;
+}
+
+.zombies__build-head {
+  margin-bottom: 8px;
+  color: var(--z-gold);
+  text-align: center;
+}
+
+.zombies__build-empty {
+  opacity: 0.6;
+  text-align: center;
+}
+
+.zombies__build-trees {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 6px 10px;
+}
+
+.zombies__build-tree {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--card);
+}
+
+.zombies__build-name {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.zombies__build-nodes {
+  display: flex;
+  gap: 3px;
+}
+
+.zombies__build-nodes i {
+  display: grid;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--card);
+  font-size: 5px;
+  font-style: normal;
+  color: #120a24;
+}
+
+.zombies__build-nodes i.on {
+  background: var(--card);
+}
+
+.zombies__build-line {
+  margin-top: 8px;
+  line-height: 1.7;
+}
+
+.zombies__build-line--syn {
+  color: #ff4d5a;
+}
+
+.zombies__build-line--relic {
+  color: var(--z-pink);
 }
 
 /* ---------- Ansagen ---------- */
@@ -791,9 +1026,9 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  width: clamp(150px, 22vw, 200px);
-  min-height: 210px;
-  padding: 26px 12px 16px;
+  width: clamp(132px, 17vw, 176px);
+  min-height: 200px;
+  padding: 26px 10px 16px;
   border: 2px solid var(--card);
   background: linear-gradient(180deg, rgba(20, 12, 44, 0.95), rgba(10, 6, 24, 0.95));
   box-shadow:
@@ -817,6 +1052,14 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   animation-delay: 0.12s;
 }
 
+.zombies__card:nth-child(4) {
+  animation-delay: 0.18s;
+}
+
+.zombies__card:nth-child(5) {
+  animation-delay: 0.24s;
+}
+
 .zombies__card:hover,
 .zombies__card:focus-visible {
   transform: translateY(-4px);
@@ -826,29 +1069,11 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   outline: none;
 }
 
-.zombies__card--weapon {
-  --card: var(--z-gold);
-}
 
-.zombies__card--weaponLevel {
-  --card: #ff8a3b;
-}
 
-.zombies__card--evolution {
-  --card: var(--z-pink);
-}
 
-.zombies__card--mastery {
-  --card: var(--z-purple);
-}
 
-.zombies__card--heal {
-  --card: var(--z-green);
-}
 
-.zombies__card--replace {
-  --card: #ff5a5a;
-}
 
 .zombies__card-key {
   position: absolute;

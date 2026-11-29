@@ -34,7 +34,7 @@ import { animalsNewDay } from './animals.js'
 import { createRng } from './rng.js'
 import { newDailyTasks, trackProgress } from './goals.js'
 import { machinesNewDay, jobReady, collectJob, RECIPES } from './processing.js'
-import { gainXp } from './levels.js'
+import { gainXp, bedsFree, bedLimit, bedCount, levelOfState } from './levels.js'
 import { createOrders, refreshOrders } from './orders.js'
 import {
   sprinklersWater,
@@ -334,14 +334,24 @@ export function resolveAction(state, rt, { item, i, j, facing }) {
     return { kind: 'none', label: '' }
   }
   if (tool === 'hoe') {
-    if (def?.kind === 'flower' || def?.kind === 'weed')
-      return { kind: 'till', tiles: [[i, j]], label: 'Jäten & hacken', anim: 'hoe' }
+    const free = bedsFree(state)
+    const weedy = def?.kind === 'flower' || def?.kind === 'weed'
+    if (!free && (weedy || canTill(state, rt, i, j))) {
+      // Beet-Limit erreicht: Unkraut/Blumen lassen sich trotzdem entfernen
+      const lv = levelOfState(state)
+      const label = `Beet-Limit erreicht (${bedCount(state)}/${bedLimit(lv)}) – ab Level ${lv + 1} sind ${bedLimit(lv + 1)} Beete möglich`
+      if (weedy) return { kind: 'clear', uid: obj.uid, label: `Jäten · ${label}`, anim: 'hoe' }
+      return { kind: 'none', label }
+    }
+    if (weedy) return { kind: 'till', tiles: [[i, j]], label: 'Jäten & hacken', anim: 'hoe' }
     if (canTill(state, rt, i, j)) {
       const area = TOOL_LEVELS.hoe[state.tools.hoe - 1].area
       return {
         kind: 'till',
-        tiles: areaTiles(area, i, j, facing).filter(([a, b]) => canTill(state, rt, a, b)),
-        label: 'Hacken',
+        tiles: areaTiles(area, i, j, facing)
+          .filter(([a, b]) => canTill(state, rt, a, b))
+          .slice(0, free),
+        label: free <= 3 ? `Hacken (noch ${free} ${free === 1 ? 'Beet' : 'Beete'} frei)` : 'Hacken',
         anim: 'hoe',
       }
     }
@@ -539,7 +549,7 @@ export function performAction(state, rt, action, ctx) {
     case 'till': {
       let n = 0
       for (const [a, b] of action.tiles ?? []) {
-        if (!canTill(state, rt, a, b)) continue
+        if (!canTill(state, rt, a, b) || !bedsFree(state)) continue
         const o = objectAt(rt, a, b)
         if (o) {
           removeObject(state, rt, o)

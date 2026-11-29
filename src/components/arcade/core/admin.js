@@ -302,3 +302,83 @@ export const GAME_ACTIONS = {
     },
   ],
 }
+
+// ---------- Fortschritt eines Spiels zurücksetzen ----------
+// Löscht Inventar, Ausrüstung, Statistiken/Verlauf des Spiels im ArcadeStore und die eigenen Spielstände
+// (progressStorage-Schlüssel, Farm-/Pet-Store). Credits bleiben: sie gehören allen Spielen gemeinsam.
+// Einstellungen (Grafik, Tasten …) liegen im localStorage des Browsers und bleiben ebenfalls.
+// Nur bei beendetem Spiel (notWhileRunning), sonst speichert das laufende Spiel seinen alten Stand gleich wieder.
+
+function resetArcadeGame(def) {
+  const arcade = useArcadeStore()
+  if (def.items) arcade.registerGame(def) // Spiele ohne Katalog (Rekorde-Spiele) nicht anmelden
+  const id = def.id
+  const registered = arcade.getGame(id)
+  arcade.inventory[id] = {}
+  arcade.equipped[id] = Object.fromEntries((registered?.slots ?? []).map((s) => [s, registered.defaultItem]))
+  arcade.games[id] = { stats: { ...(registered?.stats ?? {}) }, history: [] }
+}
+
+const removeKeys = (keys) => keys.forEach((k) => progressStorage.removeItem(k))
+
+const RESETS = {
+  'omgo-warfare': async () => resetArcadeGame(await warfareDef()),
+  'omgo-racing': async () => {
+    resetArcadeGame(await racingDef())
+    removeKeys(['omg-racing-ghosts'])
+  },
+  'omgo-crawler': async () => {
+    const { BEST_KEY, BEST_FLOOR_KEY, DISCOVERED_KEY } = await import('../games/omgo-crawler/config.js')
+    resetArcadeGame(await crawlerDef())
+    removeKeys([BEST_KEY, BEST_FLOOR_KEY, DISCOVERED_KEY])
+  },
+  'omgo-pets': async () => {
+    const [{ STARTER_SPECIES }, store] = await Promise.all([import('../games/omgo-pets/shared/species.js'), petsStore()])
+    resetArcadeGame(await petsDef())
+    store.pets = {}
+    store.activeId = STARTER_SPECIES
+    store.adopted = false
+    store.freeSnackAt = 0
+    store.settings.desktop.enabled = false // ohne Tier kein Desktop-Pet
+  },
+  'omgo-farm': async () => {
+    const [{ FARM_GAME }, { useFarmStore }] = await Promise.all([import('../games/omgo-farm/shared/game.js'), import('../games/omgo-farm/meta/farmStore.js')])
+    resetArcadeGame(FARM_GAME) // auch ausgezahlte Meilensteine und das Tageslimit
+    const farm = useFarmStore()
+    if (!farm.state) farm.load()
+    farm.resetFarm()
+  },
+  'omgo-zombies': async () => {
+    const c = await import('../games/omgo-zombies/config.js')
+    resetArcadeGame({ id: 'omgo-zombies' })
+    removeKeys([c.BEST_KEY, c.BEST_WAVE_KEY, c.RUNS_KEY, c.SKINS_KEY, c.SKIN_KEY])
+  },
+  'omgo-dash': async () => {
+    resetArcadeGame({ id: 'omgo-dash' })
+    removeKeys(['omg-run-best', 'omg-run-best-endless'])
+  },
+  'omgo-memory': async () => {
+    const { BEST_KEY, BEST_ROUND_KEY } = await import('../games/omgo-memory/rules.js')
+    resetArcadeGame({ id: 'omgo-memory' })
+    removeKeys([BEST_KEY, BEST_ROUND_KEY])
+  },
+  'omgo-slice': async () => {
+    const { BEST_KEY, BEST_COMBO_KEY } = await import('../games/omgo-slice/rules.js')
+    resetArcadeGame({ id: 'omgo-slice' })
+    removeKeys([BEST_KEY, BEST_COMBO_KEY])
+  },
+}
+
+for (const [gameId, reset] of Object.entries(RESETS)) {
+  ;(GAME_ACTIONS[gameId] ??= []).push({
+    id: 'reset',
+    label: 'Fortschritt zurücksetzen',
+    hint: 'Inventar, Spielstand, Rekorde und Statistiken dieses Spiels – Credits bleiben',
+    danger: true,
+    notWhileRunning: true,
+    async run() {
+      await reset()
+      return 'Fortschritt gelöscht'
+    },
+  })
+}

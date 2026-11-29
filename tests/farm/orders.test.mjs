@@ -294,3 +294,50 @@ test('Store: Ablehnen gibt keine Credits', () => {
   assert.equal(arcade.credits, before)
   assert.equal(store.discard(0).ok, false)
 })
+
+// ---------- Beet-Limit ----------
+
+test('Beete: Limit wächst mit dem Level, Unkraut lässt sich am Limit trotzdem jäten', async () => {
+  const { bedLimit, bedCount } =
+    await import('../../src/components/arcade/games/omgo-farm/shared/levels.js')
+  const { BEDS } = await import('../../src/components/arcade/games/omgo-farm/shared/config.js')
+  const { OBJECTS } = await import('../../src/components/arcade/games/omgo-farm/shared/objects.js')
+  assert.equal(bedLimit(1), BEDS.start)
+  assert.equal(bedLimit(2), BEDS.start + BEDS.perLevel)
+  assert.equal(bedLimit(LEVEL_MAX), Math.min(BEDS.max, BEDS.start + BEDS.perLevel * 29))
+  assert.ok(unlocksAt(2).some((u) => u.kind === 'beds'))
+
+  const s = createFarmState(13)
+  const rt = createRuntime(s)
+  const start = bedCount(s)
+  assert.ok(start < bedLimit(1), 'zum Start lassen sich noch Beete hacken')
+  // Freie Wiesenfelder suchen und hacken, bis das Limit erreicht ist
+  let tilled = 0
+  let blocked = null
+  for (let j = 12; j < 20 && !blocked; j++)
+    for (let i = 14; i < 23 && !blocked; i++) {
+      const a = resolveAction(s, rt, { item: 'hoe', i, j, facing: [0, 1] })
+      if (a.kind === 'till') {
+        assert.ok(performAction(s, rt, a, { i, j, rng: () => 0.5 }).ok)
+        tilled++
+      } else if (a.kind === 'none' && /Beet-Limit/.test(a.label)) blocked = a
+    }
+  assert.equal(bedCount(s), bedLimit(1))
+  assert.equal(tilled, bedLimit(1) - start)
+  assert.ok(blocked, 'am Limit gibt es einen Hinweis')
+  assert.match(blocked.label, new RegExp(`ab Level 2 sind ${bedLimit(2)} Beete`))
+
+  // Unkraut am Limit: wird gejätet statt zum Beet
+  const weed = s.objects.find((o) => OBJECTS[o.type].kind === 'weed')
+  if (weed) {
+    const a = resolveAction(s, rt, { item: 'hoe', i: weed.i, j: weed.j, facing: [0, 1] })
+    assert.equal(a.kind, 'clear')
+  }
+  // Nächstes Level: wieder Platz
+  s.xp = xpForLevel(2)
+  let more = false
+  for (let j = 12; j < 20 && !more; j++)
+    for (let i = 14; i < 23 && !more; i++)
+      more = resolveAction(s, rt, { item: 'hoe', i, j, facing: [0, 1] }).kind === 'till'
+  assert.ok(more)
+})

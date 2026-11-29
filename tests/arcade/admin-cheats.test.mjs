@@ -121,3 +121,61 @@ test('Zombies: alle Skins', async () => {
 test('Jedes Spiel der Arcade hat Admin-Aktionen', { skip: !games && 'games.js lädt Bilder (nur im Bundler)' }, () => {
   for (const g of games) assert.ok(GAME_ACTIONS[g.id]?.length, g.id)
 })
+
+test('Zurücksetzen: jedes Spiel hat die Aktion, sie ist gefährlich und im laufenden Spiel gesperrt', () => {
+  for (const [id, list] of Object.entries(GAME_ACTIONS)) {
+    const r = action(list, 'reset')
+    assert.ok(r, id)
+    assert.equal(r.danger, true)
+    assert.equal(r.notWhileRunning, true)
+  }
+})
+
+test('Zurücksetzen: Crawler löscht Waffen, Statistiken, Rekord und Sammlung – Credits bleiben', async () => {
+  const arcade = useArcadeStore()
+  await action(GLOBAL_ACTIONS, 'credits-1k').run()
+  await game('omgo-crawler', 'weapons').run()
+  await game('omgo-crawler', 'unlocks').run()
+  await game('omgo-crawler', 'collection').run()
+  await game('omgo-crawler', 'record').run('500')
+  // anderes Spiel darf nicht betroffen sein
+  await game('omgo-racing', 'cosmetics').run()
+  const racing = Object.keys(arcade.inventory['omgo-racing']).length
+
+  await game('omgo-crawler', 'reset').run()
+  assert.deepEqual(arcade.inventory['omgo-crawler'], {})
+  assert.equal(arcade.gameStats('omgo-crawler').bossKills, 0)
+  assert.equal(progressStorage.getItem('omg-crawler-best'), null)
+  assert.equal(progressStorage.getItem('omg-crawler-discovered'), null)
+  assert.equal(arcade.credits, 1000)
+  assert.equal(Object.keys(arcade.inventory['omgo-racing']).length, racing)
+})
+
+test('Zurücksetzen: Farm, Pets, Zombies, Rekorde-Spiele', async () => {
+  const arcade = useArcadeStore()
+  const farm = useFarmStore()
+  await game('omgo-farm', 'coins').run('5000')
+  await game('omgo-farm', 'level').run()
+  await game('omgo-farm', 'reset').run()
+  assert.equal(farm.state.xp, 0)
+  assert.ok(farm.state.coins < 5000)
+
+  const { usePetsStore } = await import('../../src/components/arcade/games/omgo-pets/meta/petStore.js')
+  const pets = usePetsStore()
+  pets.adopt('Axel', { desktop: false })
+  await game('omgo-pets', 'all').run()
+  await game('omgo-pets', 'reset').run()
+  assert.equal(pets.adopted, false)
+  assert.deepEqual(pets.pets, {})
+  assert.equal(pets.ownedSpecies.length, 0)
+
+  const { loadSkins } = await import('../../src/components/arcade/games/omgo-zombies/records.js')
+  await game('omgo-zombies', 'skins').run()
+  await game('omgo-zombies', 'reset').run()
+  assert.equal(loadSkins().size, 1)
+
+  await game('omgo-dash', 'record').run('1234')
+  await game('omgo-dash', 'reset').run()
+  assert.equal(progressStorage.getItem('omg-run-best-endless'), null)
+  assert.equal(arcade.getGame('omgo-dash'), null, 'Spiele ohne Katalog werden nicht angemeldet')
+})

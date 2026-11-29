@@ -4,13 +4,17 @@ import { computed } from 'vue'
 import { useFarmStore } from '../meta/farmStore.js'
 import { MILESTONES, TASK_BY_TYPE, statValue, dateKey } from '../shared/goals.js'
 import { CREDITS, GAME_ID } from '../shared/config.js'
-import { levelProgress, levelCoins } from '../shared/levels.js'
+import { levelProgress, levelCoins, bedLimit, bedCount } from '../shared/levels.js'
 import { nextUnlock } from '../shared/unlocks.js'
 
 const store = useFarmStore()
 const level = computed(() => {
   store.rev
   return levelProgress(store.state.xp ?? 0)
+})
+const beds = computed(() => {
+  store.rev
+  return { n: bedCount(store.state), max: bedLimit(level.value.level) }
 })
 const upcoming = computed(() => {
   const n = nextUnlock(level.value.level)
@@ -54,6 +58,8 @@ const creditsToday = computed(() => {
         <div class="f-progress level__bar"><i :style="{ width: `${level.frac * 100}%` }" /></div>
         <div class="f-muted level__how">
           XP gibt es für Ernte, Tierprodukte, Hofprodukte und vor allem für Aufträge am Marktstand.
+          · <v-icon size="12">mdi-sprout</v-icon> Beete:
+          <strong>{{ beds.n }} / {{ beds.max }}</strong>
         </div>
         <div v-if="upcoming" class="level__next">
           <span class="level__next-title"

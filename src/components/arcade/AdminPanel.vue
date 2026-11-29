@@ -43,9 +43,26 @@ function inputValue(sectionId, action) {
   return inputs[k] ?? String(action.input.value)
 }
 
+// Gefährliche Aktionen (Fortschritt löschen): erst nach einem zweiten Klick innerhalb von 4 s
+const armed = ref(null)
+let armTimer = null
+const blocked = (sectionId, action) => action.notWhileRunning && sectionId === props.gameId
+
+function label(sectionId, action) {
+  if (blocked(sectionId, action)) return `${action.label} (erst Spiel verlassen)`
+  return armed.value === keyOf(sectionId, action) ? 'Wirklich? Nochmal klicken' : action.label
+}
+
 async function run(sectionId, action) {
   const k = keyOf(sectionId, action)
-  if (busy.value) return
+  if (busy.value || blocked(sectionId, action)) return
+  clearTimeout(armTimer)
+  if (action.danger && armed.value !== k) {
+    armed.value = k
+    armTimer = setTimeout(() => (armed.value = null), 4000)
+    return
+  }
+  armed.value = null
   busy.value = k
   try {
     const msg = await action.run(action.input ? inputValue(sectionId, action) : undefined)
@@ -119,7 +136,17 @@ async function run(sectionId, action) {
                   />
                   <button type="submit" class="admin__btn" :disabled="!!busy">{{ a.label }}</button>
                 </form>
-                <button v-else type="button" class="admin__btn" :title="a.hint" :disabled="!!busy" @click="run(s.id, a)">{{ a.label }}</button>
+                <button
+                  v-else
+                  type="button"
+                  class="admin__btn"
+                  :class="{ 'admin__btn--danger': a.danger, 'admin__btn--armed': armed === keyOf(s.id, a) }"
+                  :title="a.hint"
+                  :disabled="!!busy || blocked(s.id, a)"
+                  @click="run(s.id, a)"
+                >
+                  {{ label(s.id, a) }}
+                </button>
               </template>
             </div>
           </section>
@@ -279,9 +306,26 @@ async function run(sectionId, action) {
   outline-offset: 1px;
 }
 
+.admin__btn--danger {
+  margin-top: 4px;
+  border-color: rgba(255, 90, 90, 0.7);
+  background: rgba(255, 60, 60, 0.1);
+  color: #ffb0b0;
+}
+
+.admin__btn--danger:hover:not(:disabled) {
+  background: rgba(255, 60, 60, 0.25);
+}
+
+.admin__btn--armed,
+.admin__btn--armed:hover:not(:disabled) {
+  background: #ff4a4a;
+  color: #140a24;
+}
+
 .admin__btn:disabled {
   opacity: 0.5;
-  cursor: wait;
+  cursor: not-allowed;
 }
 
 .admin__log {

@@ -1,11 +1,13 @@
 // OMGO ZOMBIES: Spiellogik und Darstellung. Endloser Top-down-Arena-Shooter mit Roguelike-Build:
-// Zombies lassen XP-Kristalle fallen, jedes Level-up bietet drei Upgrade-Karten (Werte, neue
-// Waffen, Waffenstufen, Evolutionen, Mastery). Alle 10 Wellen kommt ein Boss.
+// Vor dem Run wählt man eine Waffe. Zombies lassen XP-Kristalle fallen, jedes Level-up bietet
+// 5 Karten aus 25 Upgrade-Bäumen (plus Synergien), Level 20 die Waffen-Evolution (1 aus 3).
+// Alle 10 Wellen kommt ein Boss, der ein Relikt hinterlässt (1 aus 3).
 //
 // Die Logik läuft in festen Schritten (120 Hz) auf der Bodenebene (x/z), three.js zeigt sie in 3D.
 // Gegner finden über ein Flussfeld (pathfinding.js) zum Spieler, Barrikaden des Spielers und Fässer
-// machen sie langsamer oder werden von ihnen eingerissen. Balancing in config.js, Build-Logik in
-// progression.js, Bestenliste und Skins in records.js.
+// machen sie langsamer oder werden von ihnen eingerissen. Balancing in config.js, Upgrade-Katalog in
+// upgrades.js, Stat-Formel und Karten in progression.js, Statuseffekte in status.js,
+// Bestenliste und Skins in records.js.
 import * as THREE from 'three'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
@@ -20,25 +22,48 @@ import { createFlowField } from './pathfinding'
 import { createCrowd, createPlayerModel, enemyPalette } from './characters'
 import { createEffects } from './effects'
 import {
-  PLAYER, WEAPONS, ENEMIES, ELITE, BOSS, GADGET, BARREL, HEALTH_PACK, XP_ORB, SKINS,
-  WAVE_BREAK, FIRST_BREAK, REGEN_KILLS, MASTERY_REGEN_KILLS,
+  PLAYER, PLAYER_HP, WEAPONS, WEAPON_IDS, ENEMIES, ELITE, BOSS, GADGET, BARREL, HEALTH_PACK, XP_ORB, SKINS, STATUS,
+  WAVE_BREAK, FIRST_BREAK, EVOLUTION_LEVEL,
   enemyStats, waveRoster, spawnDuration, maxActive, isBossWave, bossIndex, bossHp, bossDamage,
   bossExtraMechanics, hpMultiplier, damageMultiplier, xpNext, scoreMultiplier, waveClearScore,
 } from './config'
-import { createBuild, playerStats, weaponStats, rollCards, applyCard, buildSummary } from './progression'
+import {
+  createBuild, computeStats, rollCards, rollRelics, evolutionCards, applyCard, buildSummary, buildOverview,
+} from './progression'
+import { EVOLUTION_BY_ID } from './upgrades'
+import { createStatus, addBurn, applyFreeze, applyCurse, tickStatus, isFrozen, isCursed, burnStacks, clearStatus } from './status'
 import { saveRun, loadBest, loadBestWave, loadSkins, unlockSkins, loadSkin, saveSkin } from './records'
 
 const STEP = 1 / 120
 const SLIME = 0x7dff3a
 const POISON = 0x9dff3a
+const FIRE = 0xff7a1a
+const ICE = 0x9fe8ff
+const SPARK = 0x7fe8ff
+const HOLY = 0xffe58a
+const HEX = 0xa46bff
 const GUN_HEIGHT = 0.95
 const CROWD_MAX = 180
+const BULLET_MAX = 700
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
 const PALETTES = Object.fromEntries(Object.entries(ENEMIES).map(([k, v]) => [k, enemyPalette(v)]))
 const ELITE_PALETTES = Object.fromEntries(
   Object.entries(ENEMIES).map(([k, v]) => [k, enemyPalette({ ...v, shirt: ELITE.shirt, eye: ELITE.eye })]),
 )
+// Gefrorene Gegner werden eisblau gezeichnet
+const FROZEN_PALETTES = Object.fromEntries(
+  Object.entries(ENEMIES).map(([k, v]) => [k, enemyPalette({ ...v, skin: 0xa8ecff, shirt: 0x5aa8d8, pants: 0x3a6a9a, eye: 0xffffff })]),
+)
 const BOSS_MOVES = ['charge', 'slam', 'nova', 'summon', 'poison']
+// Evolutionen mit eigenem Waffenmodell
+const EVO_MODELS = { minigun: 'minigun', cluster: 'cluster', breacher: 'dragon', napalm: 'cluster' }
+const tc = (hex, k = 2.4) => new THREE.Color(hex).multiplyScalar(k)
+const SUMMON_COLORS = {
+  spirit: tc(0xc8f6ff, 2.6), egg: tc(0xffe0b0, 1.4), drake: tc(0xff6a20, 2.4), wing: tc(0xffa040, 2),
+  lens: tc(0xffd34d, 2.6), blade: tc(0xd8d8ff, 2.6), shadow: tc(0xa46bff, 2.8), spear: tc(0xfff0b0, 2.6),
+  bug: tc(SPARK, 3), gust: tc(0xd8f4ff, 1.4), bolt: tc(SPARK, 3.4), shield: tc(HOLY, 2.6), soul: tc(HEX, 3),
+  shard: tc(ICE, 3), fireball: tc(0xff7a1a, 3), spark: tc(SPARK, 3), holy: tc(HOLY, 3),
+}
 
 const rand = (a, b) => a + Math.random() * (b - a)
 const angleLerp = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t
@@ -212,6 +237,7 @@ export function createGame(canvas, { onHud } = {}) {
   let accumulator = 0
   let lastHud = ''
   let nextId = 1
+  let lastWeapon = 'pistol'
 
   function reset() {
     for (const obj of dyn.values()) scene.remove(obj.mesh)
@@ -220,9 +246,9 @@ export function createGame(canvas, { onHud } = {}) {
     state?.pickups.forEach((p) => scene.remove(p.mesh))
     fx.clear()
 
-    build = createBuild()
+    build = createBuild(lastWeapon)
     state = {
-      phase: 'break', // 'break' | 'wave' | 'over'
+      phase: 'select', // 'select' (Waffenwahl) | 'break' | 'wave' | 'over'
       paused: false,
       wave: 0,
       breakTimer: FIRST_BREAK,
@@ -236,16 +262,29 @@ export function createGame(canvas, { onHud } = {}) {
       runTime: 0,
       level: 1,
       xp: 0,
-      picks: [], // ausstehende Level-up-Auswahlen ('level' | 'boss')
-      choice: null, // offene Auswahl { source, cards, replace }
-      stats: null,
-      wstats: [],
-      active: 0,
+      picks: [], // ausstehende Auswahlen ('level' | 'evolution' | 'boss')
+      choice: null, // offene Auswahl { source, cards }
+      base: null, // Werte des Builds ohne Laufzeit-Boni
+      stats: null, // Werte inklusive Laufzeit-Boni (Tailwind, Fresh Mag, …)
+      statsKey: '',
       gadget: GADGET.start,
-      regenKills: 0,
-      masterKills: 0,
+      gun: { mag: 0, reload: 0 }, // reload = verbleibender Anteil 1 → 0
+      shots: 0,
+      moveInput: false,
+      // Laufzeit-Boni: Restdauer in Sekunden bzw. Stapel
+      buffs: { fresh: 0, anger: 0, angerCd: 0, thrill: 0, dynamo: 0, tailwind: 0, tailwindT: 0, shadow: 0, shadowT: 0, killRush: 0 },
+      counters: { curseKills: 0, smiteKills: 0, summonKills: 0, combustion: 0 },
+      shield: { owned: false, up: false, t: 0 },
+      soul: { hearts: 0, timer: 0, received: 0 },
+      regenT: 0,
+      dodgeStreak: 0,
+      timers: { glare: 0, gust: 0, blaze: 0, wrath: 0, pulse: 0 },
+      summons: [],
+      gusts: [],
+      fires: [],
+      bolts: [],
       player: {
-        x: 0, z: 4, vx: 0, vz: 0, yaw: Math.PI, hp: PLAYER.hp, maxHp: PLAYER.hp, phase: 0, moving: 0,
+        x: 0, z: 4, vx: 0, vz: 0, yaw: Math.PI, hp: PLAYER_HP, maxHp: PLAYER_HP, phase: 0, moving: 0,
         recoil: 0, hurt: 0, invuln: 0, cooldown: 0, dead: false,
       },
       enemies: [],
@@ -257,56 +296,110 @@ export function createGame(canvas, { onHud } = {}) {
       vacuum: false,
       pickups: [],
       boss: null,
-      banner: { title: 'OMGO ZOMBIES', sub: 'Wie viele Wellen schaffst du?', t: FIRST_BREAK },
+      banner: null,
       message: null,
       pendingBlasts: [],
       pendingSlams: [],
       result: null,
     }
-    refreshStats()
+    refreshStats(true)
     for (const [x, z] of START_BARRELS) placeObject('barrel', cellX(x), cellZ(z))
-    hero.setWeapon(build.slots[0].id)
+    hero.setWeapon(build.weapon)
     flowDirty = true
   }
 
-  // Abgeleitete Werte nach jeder Änderung am Build neu berechnen
-  function refreshStats() {
-    state.stats = playerStats(build)
-    state.wstats = build.slots.map((slot) => weaponStats(build, slot, state.stats))
-    state.player.maxHp = state.stats.maxHp
-    state.player.hp = Math.min(state.player.hp, state.player.maxHp)
-    build.slots.forEach((slot, i) => {
-      const size = state.wstats[i].mag
-      if (!slot.filled) {
-        slot.mag = size
-        slot.filled = true
-      } else if (slot.size && size > slot.size) {
-        slot.mag += size - slot.size // größeres Magazin wird direkt aufgefüllt
-      }
-      slot.size = size
-    })
+  // Waffenwahl vor dem Run
+  function chooseWeapon(id) {
+    if (state.phase !== 'select' || !WEAPONS[id]) return
+    lastWeapon = id
+    build = createBuild(id)
+    state.phase = 'break'
+    state.breakTimer = FIRST_BREAK
+    state.banner = { title: 'OMGO ZOMBIES', sub: `${WEAPONS[id].name} · Wie viele Wellen schaffst du?`, t: FIRST_BREAK }
+    state.stats = null
+    refreshStats(true)
+    hero.setWeapon(id)
+    emitHud()
   }
 
-  const activeSlot = () => build.slots[state.active]
-  const activeWeapon = () => state.wstats[state.active]
-
-  function selectWeapon(index) {
-    if (!build.slots[index] || state.active === index || state.phase === 'over') return
-    activeSlot().reload = 0 // Wechsel bricht das Nachladen ab
-    state.active = index
-    hero.setWeapon(build.slots[index].id)
+  // Laufzeit-Boni als Modifikatoren für die Stat-Formel
+  function extraMods() {
+    const fx = state.base.fx
+    const d = state.buffs
+    const c = state.counters
+    const m = []
+    if (d.fresh > 0) m.push({ s: 'damage', p: 0.5 * fx.freshMag })
+    if (d.anger > 0) m.push({ s: 'damage', p: 0.75 }, { s: 'rate', p: 0.75 })
+    if (d.thrill > 0) m.push({ s: 'rate', p: 0.5 })
+    if (d.dynamo > 0) m.push({ s: 'rate', p: 0.35 })
+    if (d.tailwind) m.push({ s: 'damage', p: 0.1 * d.tailwind }, { s: 'moveSpeed', p: 0.1 * d.tailwind })
+    if (d.shadow) m.push({ s: 'rate', p: 0.1 * d.shadow }, { s: 'pierce', f: d.shadow })
+    if (d.killRush) m.push({ s: 'reload', p: 0.05 * d.killRush * fx.killRush })
+    if (fx.ritual && c.curseKills >= 10) m.push({ s: 'damage', p: 0.01 * Math.floor(c.curseKills / 10) * fx.ritual })
+    if (fx.feeding && state.kills >= 15) m.push({ s: 'summonDamage', p: 0.01 * Math.floor(state.kills / 15) * fx.feeding })
+    if (fx.soulPower && state.soul.hearts) m.push({ s: 'damage', p: 0.1 * state.soul.hearts * fx.soulPower })
+    if (fx.blessed && state.shield.up) m.push({ s: 'reload', p: 0.25 }, { s: 'moveSpeed', p: 0.25 })
+    if (fx.justice && c.smiteKills >= 500) m.push({ s: 'hearts', f: Math.min(3, Math.floor(c.smiteKills / 500)) })
+    return m
   }
 
-  function cycleWeapon(dir) {
-    const n = build.slots.length
-    if (n > 1) selectWeapon((state.active + dir + n) % n)
+  // Werte nach einer Änderung am Build neu berechnen. fill = Magazin auffüllen (Run-Start)
+  function refreshStats(fill = false) {
+    state.base = computeStats(build)
+    const fx = state.base.fx
+    if (fx.aegis && !state.shield.owned) {
+      state.shield.owned = true
+      state.shield.up = true
+    }
+    updateStats(true)
+    if (fill) state.gun.mag = state.stats.mag
+    syncSummons()
   }
+
+  // Laufzeit-Boni anwenden (nur neu rechnen, wenn sich etwas geändert hat)
+  function updateStats(force = false) {
+    const extra = extraMods()
+    const key = JSON.stringify(extra)
+    if (!force && key === state.statsKey) return
+    state.statsKey = key
+    const prev = state.stats
+    state.stats = computeStats(build, extra)
+    const p = state.player
+    const s = state.stats
+    p.maxHp = s.maxHp
+    if (prev && s.maxHp > prev.maxHp) p.hp += s.maxHp - prev.maxHp // neue Herzen sind gefüllt
+    p.hp = Math.min(p.hp, p.maxHp)
+    if (prev && s.mag > prev.mag) state.gun.mag += s.mag - prev.mag // größeres Magazin wird direkt aufgefüllt
+    state.gun.mag = Math.min(state.gun.mag, s.mag)
+    hero.model.scale.setScalar(s.charSize)
+    const model = EVO_MODELS[build.evolution] ?? build.weapon
+    if (model !== heroWeapon) {
+      heroWeapon = model
+      hero.setWeapon(model)
+    }
+  }
+  let heroWeapon = null
 
   function startReload() {
-    const slot = activeSlot()
-    const w = activeWeapon()
-    if (slot.reload > 0 || slot.mag >= w.mag) return
-    slot.reload = w.reload
+    const g = state.gun
+    if (g.reload > 0 || g.mag >= state.stats.mag || state.phase === 'select') return
+    g.reload = 1
+  }
+
+  function finishReload() {
+    const g = state.gun
+    g.reload = 0
+    g.mag = state.stats.mag
+    state.buffs.killRush = 0
+    if (state.stats.fx.freshMag) state.buffs.fresh = 1
+  }
+
+  // Munition zurückgewinnen (Capacitor, Recharge)
+  function gainAmmo(n) {
+    const g = state.gun
+    if (g.reload > 0) return
+    g.mag = Math.min(state.stats.mag, g.mag + n)
+    if (state.stats.fx.dynamo) state.buffs.dynamo = 2
   }
 
   function message(text, t = 2.2) {
@@ -394,8 +487,9 @@ export function createGame(canvas, { onHud } = {}) {
       knockZ: 0,
       charge: 0,
       fuse: 0,
-      burn: null,
+      st: createStatus(),
     }
+    e.basePalette = e.palette
     state.enemies.push(e)
     return e
   }
@@ -476,7 +570,7 @@ export function createGame(canvas, { onHud } = {}) {
     const cx = cellCenterX(ix)
     const cz = cellCenterZ(iz)
     const overlaps = (x, z, r) => Math.abs(x - cx) < 0.5 + r && Math.abs(z - cz) < 0.5 + r
-    if (overlaps(p.x, p.z, PLAYER.radius)) return
+    if (overlaps(p.x, p.z, playerRadius())) return
     if (state.enemies.some((e) => !e.dead && overlaps(e.x, e.z, e.radius))) return
     placeObject('wall', ix, iz)
     state.gadget--
@@ -484,13 +578,59 @@ export function createGame(canvas, { onHud } = {}) {
   }
 
   // ---------- Schaden ----------
+  const playerRadius = () => PLAYER.radius * (state.stats?.charSize ?? 1)
+
+  // Gegner rund um einen Punkt wegstoßen (nach Level-up, Schildbruch, Ausweichen)
+  function pushEnemies(x, z, radius, force) {
+    for (const e of state.enemies) {
+      if (e.dead || e.boss) continue
+      const dx = e.x - x
+      const dz = e.z - z
+      const d = Math.hypot(dx, dz)
+      if (d > radius || d < 1e-4) continue
+      const k = force * (1 - d / radius) * (e.type === 'brute' ? 0.4 : 1)
+      e.knockX += (dx / d) * k
+      e.knockZ += (dz / d) * k
+    }
+  }
+
+  // Reihenfolge: Schild → Ausweichen → Seelenherz → Leben
   function hurtPlayer(amount) {
     const p = state.player
+    const s = state.stats
     if (p.dead || state.phase === 'over' || p.invuln > 0 || amount <= 0) return
-    p.hp -= amount * (1 - state.stats.armor)
+    if (state.shield.up) {
+      // Der Schild blockt den Treffer; das zählt nicht als „getroffen“
+      state.shield.up = false
+      state.shield.t = s.fx.stalwart ? 60 : 120
+      p.invuln = PLAYER.invulnerable
+      pushEnemies(p.x, p.z, 3.5, 10)
+      fx.shockwave(p.x, p.z, 3.5, HOLY, 0.5)
+      message('SCHILD GEBROCHEN', 1.2)
+      return
+    }
+    if (s.dodge > 0 && Math.random() < s.dodge * PLAYER.dodgeDecay ** state.dodgeStreak) {
+      state.dodgeStreak++
+      p.invuln = 0.35
+      pushEnemies(p.x, p.z, 2.2, 6)
+      fx.burst({ x: p.x, z: p.z, y: 1, count: 8, color: 0xffffff, speed: 4, size: 0.08, life: 0.4, glow: 2 })
+      return
+    }
+    state.dodgeStreak = 0
     p.hurt = 1
     p.invuln = PLAYER.invulnerable
     shake = Math.max(shake, 0.18)
+    onPlayerHit()
+    if (state.soul.hearts > 0) {
+      state.soul.hearts--
+      fx.burst({ x: p.x, z: p.z, y: 1.2, count: 12, color: HEX, speed: 4, size: 0.1, life: 0.6, glow: 2.5 })
+      if (s.fx.soulLink) {
+        fx.shockwave(p.x, p.z, 12, HEX, 0.7)
+        for (const e of state.enemies) if (!e.dead && !e.boss) damageEnemy(e, e.maxHp * 0.8, 0, 0, 'soul')
+      }
+      return
+    }
+    p.hp -= s.fx.glass ? p.hp : amount
     fx.burst({ x: p.x, z: p.z, y: 1, count: 6, color: 0xff3a3a, speed: 3, size: 0.09, life: 0.5, glow: 1.5 })
     if (p.hp <= 0) {
       p.hp = 0
@@ -501,9 +641,32 @@ export function createGame(canvas, { onHud } = {}) {
     }
   }
 
+  // Treffer bricht Stapel-Boni ab, Anger springt an
+  function onPlayerHit() {
+    const d = state.buffs
+    d.tailwind = d.tailwindT = d.shadow = d.shadowT = 0
+    if (state.stats.fx.anger && d.angerCd <= 0) {
+      d.anger = 30
+      d.angerCd = 60
+      message('ANGER! +75 % SCHADEN UND FEUERRATE', 1.6)
+    }
+  }
+
   function heal(amount) {
     const p = state.player
+    if (amount <= 0 || p.dead) return
     p.hp = Math.min(p.maxHp, p.hp + amount)
+  }
+
+  const soulMax = () => {
+    const f = state.stats.fx
+    return f.soulShield || f.soulExpand || f.soulLink ? 3 + 2 * (f.soulExpand ?? 0) : 0
+  }
+
+  function grantSoul(n) {
+    const before = state.soul.hearts
+    state.soul.hearts = Math.min(soulMax(), before + n)
+    state.soul.received += state.soul.hearts - before
   }
 
   // Run beenden und in die Bestenliste schreiben
@@ -538,33 +701,149 @@ export function createGame(canvas, { onHud } = {}) {
     }
   }
 
-  // Kritischer Treffer?
-  function rollDamage(amount) {
-    const s = state.stats
-    const crit = Math.random() < s.crit
-    return [crit ? amount * s.critDamage : amount, crit]
-  }
-
-  function damageEnemy(e, amount, kx = 0, kz = 0, crit = false) {
-    if (e.dead) return
+  // ---------- Schaden an Gegnern ----------
+  // src: 'bullet' | 'summon' | 'burn' | 'curse' | 'lightning' | 'smite' | 'glare' | 'blast' | …
+  function damageEnemy(e, amount, kx = 0, kz = 0, src = 'bullet', big = false) {
+    if (e.dead || amount <= 0) return false
+    if (state.stats.fx.wither && isCursed(e.st)) amount *= 1.3
     e.hp -= amount
-    e.flash = 1
     const knock = e.boss ? 0.05 : e.type === 'brute' ? 0.4 : 1
     e.knockX += kx * knock
     e.knockZ += kz * knock
-    fx.burst({ x: e.x, z: e.z, y: 0.9 * e.scale, count: crit ? 6 : 3, color: crit ? 0xffe14d : SLIME, speed: crit ? 5 : 3, size: 0.09, life: 0.5, glow: crit ? 2.6 : 1.6 })
-    if (e.hp <= 0) killEnemy(e)
+    if (src !== 'burn' && src !== 'glare') {
+      e.flash = 1
+      fx.burst({ x: e.x, z: e.z, y: 0.9 * e.scale, count: big ? 6 : 3, color: big ? 0xffe14d : SLIME, speed: big ? 5 : 3, size: 0.09, life: 0.5, glow: big ? 2.6 : 1.6 })
+    } else e.flash = Math.max(e.flash, 0.35)
+    if (e.hp <= 0) {
+      killEnemy(e, src)
+      return true
+    }
+    return false
   }
 
-  function killEnemy(e) {
+  // Werte der Statuseffekte (wachsen nur über eigene Boni)
+  function burnDps() {
+    const s = state.stats
+    let dps = STATUS.burn.dps * s.burnDamage * s.allDamage
+    if (s.fx.heatwave) dps *= s.damageFactor
+    if (s.fx.overclock && state.gun.mag < s.mag * 0.75) dps *= 2
+    return dps
+  }
+  const lightningDamage = () => state.stats.lightningDamage * state.stats.allDamage
+  const curseDamage = () => state.stats.curseDamage * state.stats.bulletDamage
+
+  function freezeEnemy(e) {
+    const s = state.stats
+    const fresh = applyFreeze(e.st, STATUS.freeze.duration * s.freezeDuration, e.boss)
+    if (!fresh) return
+    fx.burst({ x: e.x, z: e.z, y: 0.9 * e.scale, count: 8, color: ICE, speed: 3, size: 0.1, life: 0.6, glow: 2.4 })
+    if (s.fx.frostbite) damageEnemy(e, e.maxHp * (e.boss ? 0.01 : 0.15) * s.fx.frostbite, 0, 0, 'freeze')
+    if (s.fx.steamBurn && !e.dead) addBurn(e.st, burnDps(), 2)
+  }
+
+  function curseEnemy(e) {
+    if (applyCurse(e.st, curseDamage())) {
+      fx.burst({ x: e.x, z: e.z, y: 1.2 * e.scale, count: 5, color: HEX, speed: 2, size: 0.09, life: 0.6, glow: 2.6, up: 2 })
+    }
+  }
+
+  // Treffer-Effekte mit Chance (Waffe, Geist mit Hex Spirit, Blick mit Sight Magic)
+  function onHitEffects(e, damage, proc = 1) {
+    const f = state.stats.fx
+    const roll = (chance) => Math.random() < Math.min(1, chance * proc)
+    if (e.dead) return
+    if (f.kindle && roll(0.5)) addBurn(e.st, burnDps(), f.kindle)
+    if (f.frostTouch && roll(0.35)) freezeEnemy(e)
+    if (f.hex && roll(0.35)) curseEnemy(e)
+    if (f.cryoRounds && roll(0.1)) freezeEnemy(e)
+    if (f.cryoRail) freezeEnemy(e)
+    if (f.stormRifle && roll(0.15)) lightning(e)
+    if (f.incendiary && roll(0.2)) {
+      fx.burst({ x: e.x, z: e.z, y: 0.6, count: 8, color: FIRE, speed: 3, size: 0.12, life: 0.5, glow: 2.4 })
+      for (const o of state.enemies) {
+        if (!o.dead && Math.hypot(o.x - e.x, o.z - e.z) < 1.4 + o.radius) addBurn(o.st, burnDps(), 2)
+      }
+    }
+    if (f.executioner && !e.dead && !e.boss && e.hp < e.maxHp * 0.2) {
+      e.hp = 0
+      killEnemy(e, 'bullet')
+    }
+  }
+
+  // Blitz: schlägt bei einem Gegner ein und trifft alles im kleinen Radius
+  function lightning(target, damage = lightningDamage(), src = 'lightning') {
+    const s = state.stats
+    const r = STATUS.lightning.radius * s.lightningArea
+    addBolt(target.x, target.z)
+    fx.flash(target.x, 1.2, target.z, 1.2, SPARK, 0.08)
+    fx.burst({ x: target.x, z: target.z, y: 0.6, count: 8, color: SPARK, speed: 5, size: 0.07, life: 0.35, glow: 3 })
+    for (const e of state.enemies) {
+      if (e.dead || Math.hypot(e.x - target.x, e.z - target.z) > r + e.radius) continue
+      const burning = burnStacks(e.st) > 0
+      damageEnemy(e, damage, 0, 0, src)
+      if (s.fx.flashpoint && burning) {
+        state.pendingBlasts.push({ x: e.x, z: e.z, t: 0.04, radius: 1.6, damage: 27 * s.allDamage, color: 0xffb040, src: 'blast' })
+      }
+    }
+    if (s.fx.capacitor && Math.random() < 0.2) gainAmmo(3)
+  }
+
+  function addBolt(x, z) {
+    if (state.bolts.length < 40) state.bolts.push({ x, z, t: 0.16, seed: Math.random() * 100 })
+  }
+
+  // Nächster lebender Gegner an einem Punkt
+  function nearestEnemy(x, z, maxDist = Infinity, skip = null) {
+    let best = null
+    let bestD = maxDist
+    for (const e of state.enemies) {
+      if (e.dead || (skip && skip.has(e.id))) continue
+      const d = Math.hypot(e.x - x, e.z - z)
+      if (d < bestD) {
+        bestD = d
+        best = e
+      }
+    }
+    return best
+  }
+
+  // Zufällige Gegner in Reichweite
+  function enemiesNear(x, z, radius, n) {
+    const list = state.enemies.filter((e) => !e.dead && Math.hypot(e.x - x, e.z - z) < radius)
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const t = list[i]
+      list[i] = list[j]
+      list[j] = t
+    }
+    return list.slice(0, n)
+  }
+
+  // Lichtschlag um den Spieler (nach der letzten Kugel)
+  function smiteBurst() {
+    const p = state.player
+    const s = state.stats
+    const hearts = Math.ceil(p.hp / PLAYER.heart)
+    const damage = (STATUS.smite.damage + 11 * hearts * (s.fx.righteous ?? 0)) * s.allDamage * s.fx.smite
+    fx.shockwave(p.x, p.z, STATUS.smite.radius, HOLY, 0.45)
+    for (const e of enemiesNear(p.x, p.z, STATUS.smite.radius + 0.5, 999)) {
+      addBolt(e.x, e.z)
+      damageEnemy(e, damage, 0, 0, 'smite')
+    }
+  }
+
+  function killEnemy(e, src = 'bullet') {
     e.dead = true
     e.attacking = false
-    e.burn = null
+    const frozen = isFrozen(e.st)
+    clearStatus(e.st)
+    e.palette = e.basePalette
     state.kills++
     const size = e.scale
     fx.decal(e.x, e.z, 1.4 * size, SLIME, 0.9)
     fx.burst({ x: e.x, z: e.z, y: 0.8 * size, count: Math.round(8 * size), color: e.palette.skin, speed: 4 * size, size: 0.16 * size, life: 1.1 })
     fx.burst({ x: e.x, z: e.z, y: 0.8 * size, count: Math.round(8 * size), color: SLIME, speed: 5 * size, size: 0.1 * size, life: 0.7, glow: 2 })
+    onKillEffects(e, src, frozen)
 
     if (e.boss) {
       const index = bossIndex(state.wave)
@@ -575,12 +854,10 @@ export function createGame(canvas, { onHud } = {}) {
       for (let i = 0; i < 6; i++) {
         state.pendingBlasts.push({ x: e.x + rand(-2, 2), z: e.z + rand(-2, 2), t: 0.15 * i, radius: 2.5, damage: 0, color: 0xff3dd8 })
       }
-      // Belohnung: großes Health-Pack, viel XP und eine zusätzliche Upgrade-Auswahl
+      // Belohnung: großes Health-Pack und ein Relikt (1 aus 3) statt XP
       dropHealth(e.x, e.z, BOSS.heal, true)
-      const xp = BOSS.xp * index
-      for (let i = 0; i < 6; i++) dropOrb(e.x + rand(-2, 2), e.z + rand(-2, 2), xp / 6)
       state.picks.push('boss')
-      message('KOLOSS BESIEGT! BONUS-UPGRADE', 3)
+      message('KOLOSS BESIEGT! WÄHLE EIN RELIKT', 3)
       return
     }
 
@@ -594,16 +871,46 @@ export function createGame(canvas, { onHud } = {}) {
     state.score += Math.round(e.stats.score * scoreMultiplier(state.wave))
     dropOrb(e.x, e.z, e.stats.xp)
     if (Math.random() < HEALTH_PACK.chance) dropHealth(e.x, e.z, HEALTH_PACK.heal)
+  }
 
-    // Regeneration über Kills
+  // Effekte beim Tod eines Gegners
+  function onKillEffects(e, src, frozen) {
     const s = state.stats
-    if (s.regen && ++state.regenKills >= REGEN_KILLS) {
-      state.regenKills = 0
-      heal(s.regen)
+    const f = s.fx
+    const c = state.counters
+    if (f.killRush) state.buffs.killRush = Math.min(40, state.buffs.killRush + 1)
+    if (f.shrapnel && state.bullets.length < BULLET_MAX) {
+      for (let i = 0; i < 3 * f.shrapnel; i++) {
+        makeBullet(e.x, e.z, Math.random() * Math.PI * 2, {
+          damage: s.bulletDamage * 0.1, src: 'shrapnel', proc: false, pierce: 0, bounces: 0, splash: 0, size: 0.6,
+          range: 6, color: SUMMON_COLORS.fireball, skip: e.id,
+        })
+      }
     }
-    if (s.masterRegen && ++state.masterKills >= MASTERY_REGEN_KILLS) {
-      state.masterKills = 0
-      heal(s.masterRegen)
+    if (f.shatter && frozen) {
+      state.pendingBlasts.push({
+        x: e.x, z: e.z, t: 0.05, radius: 1.8 + e.radius, damage: e.maxHp * 0.07 * (e.boss ? 0.1 : 1) * f.shatter, color: ICE, src: 'shatter',
+      })
+    }
+    if (f.combustion && ++c.combustion % 3 === 0) addFire(e.x, e.z, 1.6, 4, 'burn')
+    if (src === 'curse') {
+      c.curseKills++
+      if (f.plague) for (const o of enemiesNear(e.x, e.z, 3, 6)) curseEnemy(o)
+    }
+    if (src === 'smite') {
+      c.smiteKills++
+      if (f.angelic && c.smiteKills % 500 === 0) heal(PLAYER.heart)
+      if (f.crusader && state.shield.owned && !state.shield.up) state.shield.t = Math.max(0, state.shield.t - 1)
+    }
+    if (src === 'summon') {
+      c.summonKills++
+      if (c.summonKills % 500 === 0) {
+        if (f.soulSiphon) {
+          grantSoul(f.soulSiphon)
+          message('SEELENHERZ!', 1.4)
+        }
+        if (f.leeches) heal(PLAYER.heart * f.leeches)
+      }
     }
   }
 
@@ -616,13 +923,14 @@ export function createGame(canvas, { onHud } = {}) {
     fx.explosion(e.x, e.z, e.stats.blast, 0xffa020)
     shake = Math.max(shake, 0.35)
     const p = state.player
-    if (Math.hypot(p.x - e.x, p.z - e.z) < e.stats.blast + PLAYER.radius) hurtPlayer(e.stats.damage)
+    if (Math.hypot(p.x - e.x, p.z - e.z) < e.stats.blast + playerRadius()) hurtPlayer(e.stats.damage)
     for (const obj of [...dyn.values()]) {
       if (Math.hypot(obj.x - e.x, obj.z - e.z) < e.stats.blast) damageObject(obj, e.stats.damage * 4)
     }
   }
 
-  function explode(x, z, radius, damage, color = 0xff8a3b, selfDamage = 0) {
+  // src = Schadensquelle, proc = Treffer-Effekte auslösen (Raketen des Spielers), burn = Brand-Stapel
+  function explode(x, z, radius, damage, color = 0xff8a3b, selfDamage = 0, { src = 'blast', proc = 0, burn = 0 } = {}) {
     fx.explosion(x, z, radius, color)
     shake = Math.max(shake, 0.35 + radius * 0.04)
     if (!damage) return
@@ -633,7 +941,10 @@ export function createGame(canvas, { onHud } = {}) {
       const k = 1 - Math.max(0, d) / radius
       const nx = (e.x - x) / (d + e.radius || 1)
       const nz = (e.z - z) / (d + e.radius || 1)
-      damageEnemy(e, damage * (0.35 + 0.65 * k), nx * 8 * k, nz * 8 * k)
+      const amount = damage * (0.35 + 0.65 * k)
+      if (damageEnemy(e, amount, nx * 8 * k, nz * 8 * k, src)) continue
+      if (burn) addBurn(e.st, burnDps(), burn)
+      if (proc) onHitEffects(e, amount, proc)
     }
     for (const obj of [...dyn.values()]) {
       const d = Math.hypot(obj.x - x, obj.z - z)
@@ -659,7 +970,7 @@ export function createGame(canvas, { onHud } = {}) {
 
   function updateOrbs(dt) {
     const p = state.player
-    const magnet = state.stats.magnet
+    const magnet = state.stats.pickup
     for (let i = state.orbs.length - 1; i >= 0; i--) {
       const o = state.orbs[i]
       const dx = p.x - o.x
@@ -678,17 +989,25 @@ export function createGame(canvas, { onHud } = {}) {
       o.z += o.vz * dt
       if (!p.dead && d < XP_ORB.collect) {
         state.orbs.splice(i, 1)
-        addXp(o.value)
+        collectOrb(o)
       }
     }
   }
 
+  function collectOrb(o) {
+    const s = state.stats
+    addXp(o.value * s.xpGain)
+    if (s.fx.recharge && Math.random() < 0.1 * s.fx.recharge) gainAmmo(1)
+    if (s.fx.thrill) state.buffs.thrill = 1
+  }
+
+  // Level 20 bringt die Waffen-Evolution statt der normalen Karten
   function addXp(value) {
     state.xp += value
     while (state.xp >= xpNext(state.level)) {
       state.xp -= xpNext(state.level)
       state.level++
-      state.picks.push('level')
+      state.picks.push(state.level === EVOLUTION_LEVEL && !build.evolution ? 'evolution' : 'level')
     }
   }
 
@@ -716,98 +1035,181 @@ export function createGame(canvas, { onHud } = {}) {
   }
 
   // ---------- Level-up-Auswahl ----------
+  // 'level': 5 Karten aus den Bäumen und Synergien, 'evolution': 3 Evolutionen, 'boss': 3 Relikte
   function openChoice() {
     const source = state.picks.shift()
-    const p = state.player
-    const cards = rollCards(build, { level: state.level, hp: p.hp, maxHp: p.maxHp })
-    if (!cards.length) return
-    state.choice = { source, cards, replace: null }
+    let cards = []
+    if (source === 'boss') cards = rollRelics(build)
+    else if (source === 'evolution') cards = evolutionCards(build)
+    if (!cards.length) cards = rollCards(build, { level: state.level })
+    state.choice = { source, cards }
     firing = false
   }
 
-  function applyChoice(card, replaceSlot = null) {
-    const p = state.player
-    const result = applyCard(build, card, replaceSlot)
-    refreshStats()
-    heal(result.heal + result.maxHpGain)
-    if (result.weaponSlot != null) {
-      if (state.active === result.weaponSlot) hero.setWeapon(build.slots[result.weaponSlot].id)
-      else selectWeapon(result.weaponSlot)
-      p.cooldown = 0
-    }
-    if (card.kind === 'evolution') {
-      message(`EVOLUTION: ${WEAPONS[card.id].name}!`, 3)
-      fx.shockwave(p.x, p.z, 3, 0xff3dd8, 0.6)
-    }
-    state.choice = null
-  }
-
   function chooseCard(index) {
-    const choice = state.choice
-    const card = choice?.cards[index]
+    const card = state.choice?.cards[index]
     if (!card) return
-    if (card.kind === 'weapon' && card.replace) {
-      choice.replace = index // erst fragen, welche Waffe ersetzt wird
-      emitHud()
-      return
-    }
-    applyChoice(card)
-  }
-
-  function chooseReplace(slot) {
-    const choice = state.choice
-    if (choice?.replace == null || !build.slots[slot]) return
-    applyChoice(choice.cards[choice.replace], slot)
+    const p = state.player
+    const result = applyCard(build, card)
+    refreshStats()
+    heal(result.heal)
+    if (result.soulHearts) grantSoul(result.soulHearts)
+    if (card.kind === 'evolution') {
+      message(`EVOLUTION: ${card.title}!`, 3)
+      fx.shockwave(p.x, p.z, 3, 0xff3dd8, 0.6)
+    } else if (card.kind === 'synergy') message(`SYNERGIE: ${card.title}!`, 2.4)
+    else if (card.kind === 'relic') message(card.title, 2.4)
+    state.choice = null
+    // Nach der Wahl werden die Gegner vom Spieler weggestoßen
+    pushEnemies(p.x, p.z, 7, 14)
+    fx.shockwave(p.x, p.z, 7, 0x5ef0ff, 0.45)
   }
 
   // ---------- Schießen ----------
+  // Ein Geschoss. o überschreibt die Werte der Waffe (Splitter, Feuerbälle, Geister, …)
+  function makeBullet(x, z, angle, o = {}) {
+    const s = state.stats
+    const w = WEAPONS[build.weapon]
+    const speed = Math.max(4, (o.speed ?? s.bulletSpeed) * (o.jitter ? rand(0.85, 1.1) : 1))
+    const range = o.range ?? s.range
+    const size = o.size ?? s.size
+    const splash = o.splash ?? (s.splash ? s.splash * Math.sqrt(s.size) : 0)
+    const hits = new Set()
+    if (o.skip != null) hits.add(o.skip)
+    const tracer = w.tracer ?? [0.06, 0.9]
+    state.bullets.push({
+      x, z, px: x, pz: z, vx: Math.sin(angle) * speed, vz: Math.cos(angle) * speed, angle,
+      life: range / speed, range,
+      damage: o.damage ?? s.bulletDamage,
+      pierce: o.pierce ?? s.pierce,
+      bounces: o.bounces ?? s.bounce,
+      bounced: 0,
+      size,
+      knock: o.knock ?? s.knockback,
+      splash,
+      src: o.src ?? 'bullet',
+      proc: o.proc ?? s.proc,
+      summon: !!o.summon,
+      burn: o.burn ?? 0,
+      freeze: !!o.freeze,
+      fireball: !!o.fireball,
+      lensed: false,
+      hits,
+      color: o.color ?? tc(w.color),
+      width: (o.width ?? tracer[0]) * Math.sqrt(size),
+      length: o.length ?? tracer[1],
+      rocket: splash > 0,
+    })
+  }
+
+  // Mehrere Projektile: Schrot streut zufällig, sonst als Fächer
+  function volley(x, z, yaw, n, spread, opts = {}) {
+    const scatter = WEAPONS[build.weapon].projectiles > 1
+    for (let i = 0; i < n; i++) {
+      let angle
+      if (n === 1 || scatter) angle = yaw + (Math.random() - 0.5) * spread
+      else {
+        const fan = Math.max(spread, 0.09 * (n - 1))
+        angle = yaw + (i / (n - 1) - 0.5) * fan + (Math.random() - 0.5) * spread * 0.15
+      }
+      makeBullet(x, z, angle, { jitter: scatter, ...opts })
+    }
+  }
+
   function fire() {
     const p = state.player
-    const slot = activeSlot()
-    const w = activeWeapon()
-    if (p.cooldown > 0 || slot.reload > 0) return
-    if (slot.mag <= 0) return startReload()
-    p.cooldown += 1 / w.rate
-    slot.mag--
-    if (slot.mag <= 0) startReload()
+    const g = state.gun
+    const s = state.stats
+    const f = s.fx
+    if (p.cooldown > 0 || g.reload > 0) return
+    if (g.mag < 1) return startReload()
+    p.cooldown += 1 / s.rate
+    const first = g.mag >= s.mag
+    // Entrench: im Stehen mit 40 % Chance keine Munition
+    if (!(f.entrench && !state.moveInput && Math.random() < 0.4)) g.mag -= 1
+    const last = g.mag < 1
+    state.shots++
 
     const sin = Math.sin(p.yaw)
     const cos = Math.cos(p.yaw)
     // Mündung: Waffe hängt rechts vor der Brust
-    const mx = p.x + cos * 0.08 + sin * 1.0
-    const mz = p.z - sin * 0.08 + cos * 1.0
+    const mx = p.x + cos * 0.08 + sin * s.charSize
+    const mz = p.z - sin * 0.08 + cos * s.charSize
+    const w = WEAPONS[build.weapon]
 
-    if (w.flame) {
-      flameTick(w, mx, mz)
-      return
+    if (s.flame) flameTick(mx, mz)
+    else {
+      let n = s.projectiles
+      if (f.hammerFan && (first || last)) n += 3
+      volley(mx, mz, p.yaw, n, s.spreadRad)
+      for (let i = 0; i < (f.rearGuard ?? 0); i++) makeBullet(p.x - sin * 0.5, p.z - cos * 0.5, p.yaw + Math.PI + rand(-0.06, 0.06))
+      if (f.backVolley) volley(p.x - sin * 0.5, p.z - cos * 0.5, p.yaw + Math.PI, n, s.spreadRad)
+      p.recoil = 1
+      shake = Math.max(shake, w.shake)
+      const big = s.projectiles > 1 || s.splash || build.weapon === 'sniper'
+      fx.flash(mx, GUN_HEIGHT, mz, big ? 1.6 : 0.9, w.color, 0.06)
+      muzzleLight.position.set(mx, GUN_HEIGHT + 0.3, mz)
+      muzzleLight.color.set(w.color)
+      muzzleLight.intensity = 14
+      if (!s.splash) fx.casing(p.x + cos * 0.15 + sin * 0.6, GUN_HEIGHT, p.z - sin * 0.15 + cos * 0.6, p.yaw)
     }
-
-    for (let i = 0; i < (w.pellets ?? 1); i++) {
-      const angle = p.yaw + (Math.random() - 0.5) * w.spread
-      const speed = w.speed * (w.pellets ? rand(0.85, 1.1) : 1)
-      state.bullets.push({
-        x: mx, z: mz, px: mx, pz: mz,
-        vx: Math.sin(angle) * speed, vz: Math.cos(angle) * speed,
-        angle, life: w.range / speed, range: w.range, damage: w.damage, pierce: w.splash ? 1 : w.pierce, hits: new Set(),
-        bounces: w.ricochet, splash: w.splash, cluster: w.cluster, burn: w.burn,
-        color: new THREE.Color(w.color).multiplyScalar(2.4),
-        width: w.tracer[0], length: w.tracer[1], rocket: !!w.splash,
-      })
-    }
-    p.recoil = 1
-    shake = Math.max(shake, w.shake)
-    const big = w.pellets || w.splash || w.id === 'sniper'
-    fx.flash(mx, GUN_HEIGHT, mz, big ? 1.6 : 0.9, w.color, 0.06)
-    muzzleLight.position.set(mx, GUN_HEIGHT + 0.3, mz)
-    muzzleLight.color.set(w.color)
-    muzzleLight.intensity = 14
-    if (!w.splash) fx.casing(p.x + cos * 0.15 + sin * 0.6, GUN_HEIGHT, p.z - sin * 0.15 + cos * 0.6, p.yaw)
+    shotEffects(last, mx, mz)
+    if (last) startReload()
   }
 
-  // Flammenwerfer: ein Tick trifft alle Gegner im Kegel mit freier Sicht
-  function flameTick(w, mx, mz) {
+  // Effekte im Schussrhythmus: jeder n-te Schuss und die letzte Kugel des Magazins
+  function shotEffects(last, mx, mz) {
     const p = state.player
-    const { range, cone } = w.flame
+    const s = state.stats
+    const f = s.fx
+    const n = state.shots
+    if (f.stormCaller && n % 2 === 0) {
+      for (let i = 0; i < f.stormCaller; i++) {
+        const target = nearestEnemy(aim.x, aim.z, 5) ?? nearestEnemy(p.x, p.z, s.vision)
+        if (target) lightning(target)
+      }
+    }
+    if (f.fireball && n % 5 === 0) {
+      for (let i = 0; i < f.fireball; i++) {
+        makeBullet(mx, mz, p.yaw + (i - (f.fireball - 1) / 2) * 0.15, {
+          damage: 44 * s.allDamage, splash: 2.4, pierce: 0, bounces: 0, size: 2.2, speed: 18, src: 'fireball', proc: 0,
+          burn: 1, fireball: true, color: SUMMON_COLORS.fireball, width: 0.28, length: 0.6, range: 16,
+        })
+      }
+    }
+    if (f.sparkMag && n % 10 === 0) {
+      for (let i = 1; i <= 5; i++) {
+        const x = p.x + Math.sin(p.yaw) * i * 2.2
+        const z = p.z + Math.cos(p.yaw) * i * 2.2
+        const target = nearestEnemy(x, z, 2)
+        if (target) lightning(target)
+        else addBolt(x, z)
+      }
+    }
+    if (!last) return
+    if (f.novaMag) {
+      const count = 10 * f.novaMag
+      for (let k = 0; k < count; k++) {
+        makeBullet(p.x, p.z, (k / count) * Math.PI * 2, { damage: s.bulletDamage * 0.15, pierce: 0, bounces: 0, splash: 0, proc: s.proc * 0.5, range: 10 })
+      }
+    }
+    if (f.iceShards) {
+      for (let k = 0; k < 3 * f.iceShards; k++) {
+        makeBullet(mx, mz, p.yaw + (k - 1) * 0.25 + rand(-0.05, 0.05), {
+          damage: s.bulletDamage * 0.5, freeze: true, splash: 0, pierce: 1, proc: 0, color: SUMMON_COLORS.shard, src: 'shard',
+        })
+      }
+    }
+    if (f.smite) smiteBurst()
+    if (f.stormRelic) for (const e of enemiesNear(p.x, p.z, 7, 3)) lightning(e)
+  }
+
+  // Flammenwerfer: ein Tick trifft alle Gegner im Kegel mit freier Sicht, jeder Treffer ein Brand-Stapel
+  function flameTick(mx, mz) {
+    const p = state.player
+    const s = state.stats
+    const range = s.range
+    const cone = (s.spreadRad / 2) * (1 + 0.15 * (s.projectiles - 1))
     for (const e of state.enemies) {
       if (e.dead) continue
       const dx = e.x - p.x
@@ -816,27 +1218,27 @@ export function createGame(canvas, { onHud } = {}) {
       if (d > range + e.radius) continue
       if (angleDiff(p.yaw, Math.atan2(dx, dz)) > cone + Math.atan2(e.radius, d)) continue
       if (!lineClear(p.x, p.z, e.x, e.z)) continue
-      const [amount, crit] = rollDamage(w.damage)
-      damageEnemy(e, amount, (dx / (d || 1)) * 0.6, (dz / (d || 1)) * 0.6, crit)
+      const k = s.knockback * 0.3
+      if (damageEnemy(e, s.bulletDamage, (dx / (d || 1)) * k, (dz / (d || 1)) * k)) continue
+      addBurn(e.st, burnDps(), 1)
+      onHitEffects(e, s.bulletDamage, s.proc)
     }
     for (const obj of [...dyn.values()]) {
       if (obj.type !== 'barrel') continue
       const d = Math.hypot(obj.x - p.x, obj.z - p.z)
-      if (d < range && angleDiff(p.yaw, Math.atan2(obj.x - p.x, obj.z - p.z)) < cone) damageObject(obj, w.damage)
+      if (d < range && angleDiff(p.yaw, Math.atan2(obj.x - p.x, obj.z - p.z)) < cone) damageObject(obj, s.bulletDamage)
     }
     // Sichtbare Flammen (nur Darstellung)
     for (let i = 0; i < 3; i++) {
       const angle = p.yaw + (Math.random() - 0.5) * cone * 1.6
       const speed = rand(11, 15)
-      state.flames.push({
-        x: mx, z: mz, vx: Math.sin(angle) * speed, vz: Math.cos(angle) * speed, angle,
-        life: (range / speed) * rand(0.8, 1.05), maxLife: (range / speed) * rand(0.8, 1.05), color: new THREE.Color(),
-      })
+      const life = (range / speed) * rand(0.8, 1.05)
+      state.flames.push({ x: mx, z: mz, vx: Math.sin(angle) * speed, vz: Math.cos(angle) * speed, angle, life, maxLife: life, color: new THREE.Color() })
     }
     muzzleLight.position.set(mx, GUN_HEIGHT + 0.3, mz)
-    muzzleLight.color.set(w.color)
+    muzzleLight.color.set(WEAPONS.flamer.color)
     muzzleLight.intensity = 10
-    shake = Math.max(shake, w.shake)
+    shake = Math.max(shake, WEAPONS.flamer.shake)
   }
 
   function updateFlames(dt) {
@@ -849,12 +1251,6 @@ export function createGame(canvas, { onHud } = {}) {
       const iz = cellZ(f.z)
       if (f.life <= 0 || !inGrid(ix, iz) || solid[cellIndex(ix, iz)] === 1) state.flames.splice(i, 1)
     }
-  }
-
-  // Brennen auffrischen; vom Boss springt das Feuer nicht über
-  function ignite(e, burn) {
-    if (e.dead) return
-    e.burn = { t: burn.duration, dps: burn.damage / burn.duration, spread: e.boss ? 0 : burn.spread, src: burn, tick: 0 }
   }
 
   // Abpraller: zum nächsten Gegner umlenken
@@ -876,12 +1272,89 @@ export function createGame(canvas, { onHud } = {}) {
     b.vz = Math.cos(b.angle) * speed
     b.life = Math.max(b.life, (b.range / speed) * 0.6)
     b.bounces--
-    b.pierce++
+    b.bounced++
     return true
+  }
+
+  // Schaden des Drachen (wächst mit Elder Drake pro Minute, auch im Ei)
+  function drakeDamage(m = state.summons.find((x) => x.kind === 'drake')) {
+    if (!m) return 0
+    const s = state.stats
+    const minutes = Math.floor((state.runTime - m.born) / 60)
+    return (22 + 16 * minutes * (s.fx.elderDrake ?? 0)) * s.summonDamage * s.allDamage
+  }
+  const drakeHatched = (m) => state.runTime - m.born >= 180
+
+  // Ein Geschoss trifft einen Gegner. Liefert true, wenn der Gegner dabei stirbt.
+  function hitEnemy(e, b) {
+    const s = state.stats
+    const f = s.fx
+    const speed = Math.hypot(b.vx, b.vz) || 1
+    const k = b.knock * 1.25
+    const kx = (b.vx / speed) * k
+    const kz = (b.vz / speed) * k
+    if (b.summon) {
+      summonHit(e, b.damage, kx, kz)
+      if (!e.dead && b.burn) addBurn(e.st, burnDps(), b.burn)
+      if (!e.dead && b.proc) onHitEffects(e, b.damage, b.proc)
+      return e.dead
+    }
+    let dmg = b.damage
+    let big = false
+    if (b.src === 'bullet') {
+      if (f.carom) dmg *= 1 + 0.2 * b.bounced
+      if (f.drakeBond) {
+        const drake = state.summons.find((x) => x.kind === 'drake' && drakeHatched(x))
+        if (drake) dmg += 0.1 * f.drakeBond * drakeDamage(drake)
+      }
+      if (f.deadeye && Math.random() < 0.3) {
+        dmg *= 3
+        big = true
+      }
+    }
+    if (isFrozen(e.st)) {
+      if (f.cryoRounds) dmg *= 4
+      if (f.cryoRail) dmg *= 1.5
+    }
+    if (damageEnemy(e, dmg, kx, kz, 'bullet', big)) return true
+    if (b.burn) addBurn(e.st, burnDps(), b.burn)
+    if (b.freeze) freezeEnemy(e)
+    if (b.proc) onHitEffects(e, dmg, b.proc)
+    else if (f.executioner && !e.dead && !e.boss && e.hp < e.maxHp * 0.2) {
+      e.hp = 0
+      killEnemy(e, 'bullet')
+    }
+    return e.dead
+  }
+
+  // Rakete oder Feuerball schlägt ein
+  function bulletBlast(b) {
+    const s = state.stats
+    const f = s.fx
+    const own = b.src === 'bullet'
+    explode(b.x, b.z, b.splash, b.damage, b.fireball ? FIRE : f.cluster ? 0xff3dd8 : 0xff6a20, 0, {
+      src: b.summon ? 'summon' : 'bullet', proc: own ? b.proc : 0, burn: b.burn,
+    })
+    if (!own) return
+    if (f.cluster) {
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + rand(-0.4, 0.4)
+        const r = rand(1.2, 2.4)
+        state.pendingBlasts.push({
+          x: b.x + Math.sin(a) * r, z: b.z + Math.cos(a) * r, t: 0.12 + k * 0.07, radius: 1.4, damage: b.damage * 0.2, color: 0xff6ae8, src: 'bullet',
+        })
+      }
+    }
+    if (f.napalm) addFire(b.x, b.z, b.splash * 0.8, 3, 'dps', 0.5 * s.bulletDamage)
+    if (f.thunderhead) for (const e of enemiesNear(b.x, b.z, b.splash + 2, 3)) lightning(e)
   }
 
   function updateBullets(dt) {
     const list = state.bullets
+    const f = state.stats.fx
+    const lenses = state.summons.filter((m) => m.kind === 'lens')
+    const lensR = f.focal ? 0.34 : 0.68
+    if (list.length > BULLET_MAX) list.splice(0, list.length - BULLET_MAX)
     for (let i = list.length - 1; i >= 0; i--) {
       const b = list[i]
       b.life -= dt
@@ -913,6 +1386,7 @@ export function createGame(canvas, { onHud } = {}) {
             b.z = oz
             b.angle = Math.atan2(b.vx, b.vz)
             b.bounces--
+            b.bounced++
             continue
           }
           done = true
@@ -924,45 +1398,355 @@ export function createGame(canvas, { onHud } = {}) {
           done = true
           break
         }
+        // Linse: verstärkt jede eigene Kugel einmal
+        if (!b.lensed && b.src === 'bullet' && lenses.length) {
+          for (const lens of lenses) {
+            if ((lens.x - b.x) ** 2 + (lens.z - b.z) ** 2 > lensR * lensR) continue
+            const k = f.focal ? 2 : 1
+            b.lensed = true
+            b.damage *= 1 + 0.3 * k
+            b.size *= 1 + 0.3 * k
+            b.width *= 1 + 0.3 * k
+            if (f.flareLens) b.burn += f.flareLens * k
+            if (f.prism) b.bounces += 2 * f.prism * k
+            fx.burst({ x: lens.x, z: lens.z, y: GUN_HEIGHT, count: 3, color: 0xffd34d, speed: 2, size: 0.07, life: 0.3, glow: 3 })
+            break
+          }
+        }
+        const reach = Math.max(0.08, 0.12 + 0.18 * (b.size - 1))
         for (const e of state.enemies) {
           if (e.dead || b.hits.has(e.id)) continue
-          const r = e.radius * 1.1 + 0.12
+          const r = e.radius * 1.1 + reach
           if ((e.x - b.x) ** 2 + (e.z - b.z) ** 2 > r * r) continue
           b.hits.add(e.id)
           if (b.splash) {
             done = true
             break
           }
-          const speed = Math.hypot(b.vx, b.vz)
-          const [amount, crit] = rollDamage(b.damage)
-          damageEnemy(e, amount, (b.vx / speed) * 2.5, (b.vz / speed) * 2.5, crit)
-          if (b.burn) ignite(e, b.burn)
-          if (b.hits.size >= b.pierce && !(b.bounces > 0 && ricochet(b))) {
-            done = true
-            break
+          const killed = hitEnemy(e, b)
+          if (killed && f.harvest && b.src === 'bullet') continue // Kills verbrauchen keinen Durchschlag
+          if (b.pierce > 0) {
+            b.pierce--
+            continue
           }
+          if (b.bounces > 0 && ricochet(b)) break
+          done = true
+          break
         }
       }
       if (b.rocket && Math.random() < 0.7) {
         fx.burst({ x: b.x, z: b.z, y: GUN_HEIGHT, count: 1, color: 0x6a6478, speed: 0.4, size: 0.18, life: 0.5, up: 0.6, gravity: -1 })
       }
       if (done) {
-        if (b.splash) {
-          const [amount] = rollDamage(b.damage)
-          explode(b.x, b.z, b.splash, amount, b.cluster ? 0xff3dd8 : 0xff6a20)
-          if (b.cluster) {
-            for (let k = 0; k < b.cluster.count; k++) {
-              const a = (k / b.cluster.count) * Math.PI * 2 + rand(-0.4, 0.4)
-              const r = rand(1.2, 2.2)
-              state.pendingBlasts.push({
-                x: b.x + Math.sin(a) * r, z: b.z + Math.cos(a) * r, t: 0.14 + k * 0.1,
-                radius: b.cluster.radius, damage: b.cluster.damage, color: 0xff6ae8,
-              })
-            }
-          }
-        }
+        if (b.splash) bulletBlast(b)
         list.splice(i, 1)
       }
+    }
+  }
+
+  // ---------- Beschwörungen ----------
+  // Anzahl der Beschwörungen an den Build anpassen
+  function syncSummons() {
+    const f = state.base.fx
+    const want = { drake: f.drake ?? 0, spirit: f.spirit ?? 0, lens: f.lens ?? 0, blade: f.blade ?? 0, spear: 2 * (f.spear ?? 0), bug: f.sparkBug ?? 0 }
+    for (const [kind, n] of Object.entries(want)) {
+      const have = state.summons.filter((m) => m.kind === kind)
+      for (let i = have.length; i < n; i++) {
+        const p = state.player
+        state.summons.push({
+          kind, x: p.x, z: p.z, y: 1.4, angle: Math.random() * Math.PI * 2, cd: rand(0.3, 1), born: state.runTime,
+          mode: 'orbit', tx: 0, tz: 0, t: 0, hits: new Map(), seen: new Set(),
+        })
+      }
+    }
+    // Position im Kreis gleichmäßig verteilen
+    for (const kind of Object.keys(want)) {
+      const list = state.summons.filter((m) => m.kind === kind)
+      list.forEach((m, i) => (m.slot = (i / Math.max(1, list.length)) * Math.PI * 2))
+    }
+  }
+
+  // Treffer einer Beschwörung: Rasereibäume wirken hier
+  function summonHit(e, damage, kx = 0, kz = 0) {
+    const f = state.stats.fx
+    if (f.cull && !e.boss && Math.random() < 0.15) damage = Math.max(damage, e.hp + 1)
+    if (damageEnemy(e, damage, kx, kz, 'summon')) return true
+    if (f.hellspawn) addBurn(e.st, burnDps(), f.hellspawn)
+    if (f.stormspawn && Math.random() < 0.3) lightning(e, lightningDamage(), 'summon')
+    return e.dead
+  }
+
+  function updateSummons(dt) {
+    const p = state.player
+    const s = state.stats
+    const f = s.fx
+    const sd = s.summonDamage * s.allDamage
+    for (const m of state.summons) {
+      m.angle += dt * (m.kind === 'blade' ? 3.2 : m.kind === 'lens' ? 1.4 : 0.9)
+      const a = m.angle + (m.slot ?? 0)
+      const follow = (ox, oz, y, k = 5) => {
+        m.x += (p.x + ox - m.x) * Math.min(1, dt * k)
+        m.z += (p.z + oz - m.z) * Math.min(1, dt * k)
+        m.y = y
+      }
+      switch (m.kind) {
+        case 'drake': {
+          if (!drakeHatched(m)) {
+            follow(Math.sin(a) * 1.3, Math.cos(a) * 1.3, 0.35, 3)
+            break
+          }
+          follow(Math.sin(a) * 1.8, Math.cos(a) * 1.8, 1.9, 3)
+          const minutes = Math.floor((state.runTime - m.born) / 60)
+          m.cd -= dt * s.summonRate * (1 + 0.1 * minutes * (f.warDrake ?? 0))
+          if (m.cd > 0) break
+          m.cd = 2
+          const target = nearestEnemy(aim.x, aim.z, 6) ?? nearestEnemy(m.x, m.z, 14)
+          if (!target) break
+          const base = Math.atan2(target.x - m.x, target.z - m.z)
+          for (let k = -1; k <= 1; k++) {
+            makeBullet(m.x, m.z, base + k * 0.18, {
+              damage: drakeDamage(m), speed: 20, pierce: 1, bounces: 0, splash: 0, size: 1.6, burn: 1, proc: 0, summon: true,
+              src: 'drake', color: SUMMON_COLORS.fireball, width: 0.2, length: 0.5, range: 16,
+            })
+          }
+          fx.flash(m.x, 1.9, m.z, 0.9, FIRE, 0.06)
+          break
+        }
+        case 'spirit': {
+          follow(Math.sin(a) * 1.5, Math.cos(a) * 1.5, 1.7 + Math.sin(time * 3 + m.slot) * 0.15)
+          const rate = f.kindred ? s.rate / WEAPONS[build.weapon].rate : 1
+          m.cd -= dt * 1.25 * s.summonRate * rate
+          if (m.cd > 0) break
+          m.cd = 1
+          const target = nearestEnemy(m.x, m.z, 14)
+          if (!target) break
+          const base = Math.atan2(target.x - m.x, target.z - m.z)
+          const shots = 1 + (f.spiritVolley ?? 0)
+          for (let k = 0; k < shots; k++) {
+            makeBullet(m.x, m.z, base + (k - (shots - 1) / 2) * 0.12, {
+              damage: 9 * sd, speed: 30, pierce: 999, bounces: 0, splash: 0, size: 0.8, summon: true, src: 'spirit',
+              burn: f.hexSpirit ? 2 : 0, proc: f.hexSpirit ? 0.5 : 0, color: SUMMON_COLORS.spirit, width: 0.1, length: 0.7, range: 16,
+            })
+          }
+          break
+        }
+        case 'lens':
+          m.x = p.x + Math.sin(a) * 2.4
+          m.z = p.z + Math.cos(a) * 2.4
+          m.y = GUN_HEIGHT
+          break
+        case 'blade': {
+          m.x = p.x + Math.sin(a) * 1.9
+          m.z = p.z + Math.cos(a) * 1.9
+          m.y = 0.9
+          let damage = 44 * sd
+          if (f.galeEdge) damage *= s.moveFactor
+          if (f.bladeMastery) damage *= s.damageFactor
+          const every = 0.5 / s.summonRate
+          for (const e of state.enemies) {
+            if (e.dead || Math.hypot(e.x - m.x, e.z - m.z) > 0.6 + e.radius) continue
+            if ((m.hits.get(e.id) ?? 0) > time) continue
+            m.hits.set(e.id, time + every)
+            const killed = summonHit(e, damage, Math.sin(a + Math.PI / 2) * 3, Math.cos(a + Math.PI / 2) * 3)
+            if (!killed && f.shadowEdge) curseEnemy(e)
+          }
+          if (m.hits.size > 200) m.hits.clear()
+          break
+        }
+        case 'spear':
+          updateSpear(m, a, dt, sd)
+          break
+        case 'bug': {
+          follow(Math.sin(-a) * 1.1, Math.cos(-a) * 1.1, 1.4)
+          m.cd -= dt * s.summonRate / 3
+          if (m.cd > 0) break
+          m.cd = 1
+          for (const e of enemiesNear(m.x, m.z, 9, 2)) lightning(e, lightningDamage() * s.summonDamage, 'summon')
+          break
+        }
+      }
+    }
+    // Pulse: alle 2 s Flächenschaden um jede Beschwörung
+    if (f.pulse) {
+      state.timers.pulse -= dt
+      if (state.timers.pulse <= 0) {
+        state.timers.pulse = 2
+        for (const m of state.summons) {
+          if (m.kind === 'drake' && !drakeHatched(m)) continue
+          fx.shockwave(m.x, m.z, 1.6, 0xa46bff, 0.3)
+          for (const e of enemiesNear(m.x, m.z, 1.6, 999)) summonHit(e, 55 * sd * f.pulse)
+        }
+      }
+    }
+  }
+
+  // Speer: kreist am Spieler, fliegt auf einen Gegner und kehrt zurück
+  function updateSpear(m, a, dt, sd) {
+    const p = state.player
+    const s = state.stats
+    const f = s.fx
+    if (m.mode === 'orbit') {
+      m.x += (p.x + Math.sin(a) * 1.2 - m.x) * Math.min(1, dt * 8)
+      m.z += (p.z + Math.cos(a) * 1.2 - m.z) * Math.min(1, dt * 8)
+      m.y = 1.5
+      m.dir = a + Math.PI / 2
+      m.cd -= dt * 0.77 * s.summonRate
+      if (m.cd > 0) return
+      const target = nearestEnemy(m.x, m.z, 10)
+      if (!target) return
+      m.cd = 1
+      m.mode = 'fly'
+      m.t = 0.7
+      m.tx = target.x
+      m.tz = target.z
+      m.seen.clear()
+      return
+    }
+    const tx = m.mode === 'fly' ? m.tx : p.x
+    const tz = m.mode === 'fly' ? m.tz : p.z
+    const dx = tx - m.x
+    const dz = tz - m.z
+    const d = Math.hypot(dx, dz)
+    const step = 22 * dt
+    m.dir = Math.atan2(dx, dz)
+    m.x += (dx / (d || 1)) * Math.min(d, step)
+    m.z += (dz / (d || 1)) * Math.min(d, step)
+    m.t -= dt
+    if (m.mode === 'fly') {
+      const damage = (22 + 11 * s.hearts * (f.hallowedSpear ?? 0) + 16 * state.soul.received * (f.soulLance ?? 0)) * sd
+      for (const e of state.enemies) {
+        if (e.dead || m.seen.has(e.id) || Math.hypot(e.x - m.x, e.z - m.z) > 0.5 + e.radius) continue
+        m.seen.add(e.id)
+        summonHit(e, damage, (dx / (d || 1)) * 3, (dz / (d || 1)) * 3)
+      }
+      if (d < 0.2 || m.t <= 0) m.mode = 'return'
+    } else if (d < 0.6) m.mode = 'orbit'
+  }
+
+  // ---------- Flächen, Auren und Laufzeit-Boni ----------
+  // mode 'burn': setzt jede Sekunde einen Brand-Stapel, 'dps': direkter Schaden
+  function addFire(x, z, r, t, mode, dps = 0) {
+    if (state.fires.length >= 24) state.fires.shift()
+    state.fires.push({ x, z, r, t, mode, dps, tick: 0 })
+    fx.decal(x, z, r * 2, FIRE, 1.4)
+  }
+
+  function updateFires(dt) {
+    for (let i = state.fires.length - 1; i >= 0; i--) {
+      const z = state.fires[i]
+      z.t -= dt
+      z.tick -= dt
+      if (Math.random() < dt * 8) fx.burst({ x: z.x + rand(-z.r, z.r) * 0.7, z: z.z + rand(-z.r, z.r) * 0.7, y: 0.1, count: 1, color: FIRE, speed: 0.5, size: 0.12, life: 0.5, glow: 2.5, up: 2, gravity: -1 })
+      if (z.tick <= 0) {
+        z.tick = z.mode === 'burn' ? 1 : 0.5
+        for (const e of enemiesNear(z.x, z.z, z.r, 999)) {
+          if (z.mode === 'burn') addBurn(e.st, burnDps(), 1)
+          else damageEnemy(e, z.dps * 0.5, 0, 0, 'burn')
+        }
+      }
+      if (z.t <= 0) state.fires.splice(i, 1)
+    }
+  }
+
+  function gustDamage() {
+    const s = state.stats
+    const f = s.fx
+    let damage = (22 + 6 * (f.eyeStorm ?? 0) + 16 * (f.aeroMastery ?? 0)) * s.allDamage * f.gust
+    if (f.windborne) damage *= s.moveFactor
+    return damage
+  }
+
+  function updateAuras(dt) {
+    const p = state.player
+    const s = state.stats
+    const f = s.fx
+    const T = state.timers
+    const d = state.buffs
+    if (p.dead) return
+
+    // Laufzeit-Boni ablaufen lassen
+    for (const k of ['fresh', 'anger', 'angerCd', 'thrill', 'dynamo']) d[k] = Math.max(0, d[k] - dt)
+    if (f.tailwind && (d.tailwindT += dt) >= 10) {
+      d.tailwindT = 0
+      d.tailwind = Math.min(4, d.tailwind + 1)
+    }
+    if (f.shadowStep && (d.shadowT += dt) >= 10) {
+      d.shadowT = 0
+      d.shadow = Math.min(4, d.shadow + 1)
+    }
+
+    // Heilung, Seelenherzen, Schild
+    if (f.regeneration && (state.regenT += dt) >= 90 / f.regeneration) {
+      state.regenT = 0
+      heal(PLAYER.heart)
+    }
+    if (f.soulShield && state.soul.hearts < soulMax() && (state.soul.timer += dt) >= 90) {
+      state.soul.timer = 0
+      grantSoul(1)
+    }
+    const shield = state.shield
+    if (shield.owned && !shield.up) {
+      shield.t -= dt
+      if (shield.t <= 0) {
+        shield.up = true
+        message('SCHILD BEREIT', 1.2)
+      }
+    }
+    if (f.wrath && shield.up && (T.wrath -= dt) <= 0) {
+      T.wrath = 1
+      const target = enemiesNear(p.x, p.z, 7, 1)[0]
+      if (target) lightning(target)
+    }
+
+    // Blick: Schaden an allem in Sichtweite
+    if (f.glare && (T.glare -= dt) <= 0) {
+      T.glare = f.saccade ? 0.5 : 1
+      const damage = 16 * (f.intenseGlare ? 2 : 1) * f.glare * s.allDamage
+      for (const e of state.enemies) {
+        if (e.dead || Math.hypot(e.x - p.x, e.z - p.z) > s.vision) continue
+        if (!damageEnemy(e, damage, 0, 0, 'glare') && f.sightMagic) onHitEffects(e, damage, 0.5)
+      }
+    }
+
+    // Wind: Böe in Blickrichtung, Eye of the Storm um den Spieler
+    if (f.gust && (T.gust -= dt) <= 0) {
+      T.gust = 2
+      const speed = 7
+      state.gusts.push({ x: p.x, z: p.z, vx: Math.sin(p.yaw) * speed, vz: Math.cos(p.yaw) * speed, angle: p.yaw, t: 3, tick: 0 })
+      if (f.eyeStorm) {
+        fx.shockwave(p.x, p.z, 2.6, 0xd8f4ff, 0.35)
+        for (const e of enemiesNear(p.x, p.z, 2.6, 999)) damageEnemy(e, 2 * gustDamage(), 0, 0, 'gust')
+      }
+    }
+
+    // Blazing: entzündet beim Laufen (häufiger, je schneller)
+    if (f.blazing && state.moveInput && (T.blaze -= dt * s.moveFactor) <= 0) {
+      T.blaze = 0.5
+      for (const e of enemiesNear(p.x, p.z, 1.9, 999)) addBurn(e.st, burnDps(), f.blazing)
+      fx.burst({ x: p.x, z: p.z, y: 0.2, count: 3, color: FIRE, speed: 1.5, size: 0.1, life: 0.4, glow: 2.4, up: 1.5 })
+    }
+  }
+
+  function updateGusts(dt) {
+    for (let i = state.gusts.length - 1; i >= 0; i--) {
+      const g = state.gusts[i]
+      g.t -= dt
+      g.tick -= dt
+      g.x += g.vx * dt
+      g.z += g.vz * dt
+      const ix = cellX(g.x)
+      const iz = cellZ(g.z)
+      if (g.tick <= 0) {
+        g.tick = 0.5
+        const damage = gustDamage()
+        for (const e of enemiesNear(g.x, g.z, 1.4, 999)) damageEnemy(e, damage, g.vx * 0.4, g.vz * 0.4, 'gust')
+      }
+      if (Math.random() < dt * 14) fx.burst({ x: g.x + rand(-0.8, 0.8), z: g.z + rand(-0.8, 0.8), y: 0.5, count: 1, color: 0xd8f4ff, speed: 1, size: 0.08, life: 0.4, glow: 1.6, up: 1 })
+      if (g.t <= 0 || !inGrid(ix, iz) || solid[cellIndex(ix, iz)] === 1) state.gusts.splice(i, 1)
+    }
+    for (let i = state.bolts.length - 1; i >= 0; i--) {
+      state.bolts[i].t -= dt
+      if (state.bolts[i].t <= 0) state.bolts.splice(i, 1)
     }
   }
 
@@ -983,26 +1767,29 @@ export function createGame(canvas, { onHud } = {}) {
         continue
       }
 
-      // Brennen: Schaden über Zeit, Feuer springt auf Nachbarn über
-      if (e.burn) {
-        const burn = e.burn
-        burn.t -= dt
-        burn.tick += dt
-        if (burn.tick >= 0.25) {
-          damageEnemy(e, burn.dps * burn.tick)
-          burn.tick = 0
+      // Statuseffekte: Brand-Ticks, Fluch, Einfrieren
+      const out = tickStatus(e.st, dt)
+      if (out.burn) {
+        damageEnemy(e, out.burn, 0, 0, 'burn')
+        const glow = state.stats.fx.warmGlow
+        if (glow && Math.random() < glow / 2000) {
+          heal(PLAYER.heart)
+          message('WARM GLOW: +1 HERZ', 1.4)
         }
-        if (Math.random() < dt * 10) fx.burst({ x: e.x, z: e.z, y: 0.6 * e.scale + 0.4, count: 1, color: 0xff7a1a, speed: 1, size: 0.12, life: 0.4, glow: 2.5, up: 3, gravity: -2 })
-        if (burn.spread && !e.dead) {
-          for (const o of list) {
-            if (o === e || o.dead || o.burn || o.boss) continue
-            const r = e.radius + o.radius + 0.4
-            if ((o.x - e.x) ** 2 + (o.z - e.z) ** 2 < r * r && Math.random() < burn.spread * dt) ignite(o, burn.src)
-          }
-        }
-        if (e.dead) continue
-        if (burn.t <= 0) e.burn = null
       }
+      if (out.curse && !e.dead) {
+        fx.burst({ x: e.x, z: e.z, y: 1 * e.scale, count: 10, color: HEX, speed: 4, size: 0.12, life: 0.6, glow: 3 })
+        damageEnemy(e, out.curse, 0, 0, 'curse', true)
+      }
+      if (e.dead) continue
+      if (burnStacks(e.st) && Math.random() < dt * (6 + burnStacks(e.st))) {
+        fx.burst({ x: e.x, z: e.z, y: 0.6 * e.scale + 0.4, count: 1, color: FIRE, speed: 1, size: 0.12, life: 0.4, glow: 2.5, up: 3, gravity: -2 })
+      }
+      if (isCursed(e.st) && Math.random() < dt * 8) {
+        fx.burst({ x: e.x, z: e.z, y: 1.3 * e.scale, count: 1, color: HEX, speed: 0.6, size: 0.08, life: 0.5, glow: 2.6, up: 1.5, gravity: -1 })
+      }
+      const frozen = isFrozen(e.st)
+      e.palette = frozen && !e.boss ? FROZEN_PALETTES[e.type] : e.basePalette
       if (e.elite && Math.random() < dt * 3) {
         fx.burst({ x: e.x, z: e.z, y: 1.4 * e.scale, count: 1, color: 0xffd23d, speed: 0.6, size: 0.08, life: 0.6, glow: 2.6, up: 1.5, gravity: -1 })
       }
@@ -1013,10 +1800,20 @@ export function createGame(canvas, { onHud } = {}) {
       e.knockX *= Math.max(0, 1 - dt * 8)
       e.knockZ *= Math.max(0, 1 - dt * 8)
 
+      // Gefrorene können sich nicht bewegen und nicht angreifen
+      if (frozen) {
+        e.vx = e.vz = 0
+        e.attacking = false
+        e.attack = 0
+        e.fuse = 0
+        e.charge = e.boss ? 0.3 : 0
+        continue
+      }
+
       const dx = p.x - e.x
       const dz = p.z - e.z
       const distance = Math.hypot(dx, dz)
-      const reach = e.radius + PLAYER.radius + 0.35 * e.scale
+      const reach = e.radius + playerRadius() + 0.35 * e.scale
 
       if (e.boss) {
         updateBoss(e, dt, dx, dz, distance)
@@ -1143,7 +1940,7 @@ export function createGame(canvas, { onHud } = {}) {
       // Spieler und Gegner überlappen nicht
       const dx = p.x - a.x
       const dz = p.z - a.z
-      const min = a.radius + PLAYER.radius
+      const min = a.radius + playerRadius()
       const d = Math.hypot(dx, dz)
       if (d < min && d > 1e-4) {
         a.x -= (dx / d) * (min - d)
@@ -1181,7 +1978,7 @@ export function createGame(canvas, { onHud } = {}) {
       const ix = cellX(b.x)
       const iz = cellZ(b.z)
       if (!b.pool && (!inGrid(ix, iz) || solid[cellIndex(ix, iz)] === 1)) done = true
-      if (!b.pool && !p.dead && Math.hypot(p.x - b.x, p.z - b.z) < PLAYER.radius + 0.25 * b.size) {
+      if (!b.pool && !p.dead && Math.hypot(p.x - b.x, p.z - b.z) < playerRadius() + 0.25 * b.size) {
         hurtPlayer(b.damage)
         done = true
       }
@@ -1354,7 +2151,7 @@ export function createGame(canvas, { onHud } = {}) {
     switch (e.ai) {
       case 'walk': {
         walk(rage ? 1.3 : 1)
-        if (distance < e.radius + PLAYER.radius + 0.9 && e.attackCd <= 0 && !e.attacking) {
+        if (distance < e.radius + playerRadius() + 0.9 && e.attackCd <= 0 && !e.attacking) {
           e.attacking = true
           e.attack = 0
           e.target = null
@@ -1385,7 +2182,7 @@ export function createGame(canvas, { onHud } = {}) {
         e.charge = 0.8
         trample()
         if (Math.random() < 0.5) fx.burst({ x: e.x, z: e.z, y: 0.2, count: 1, color: 0x3a3448, speed: 2, size: 0.25, life: 0.6 })
-        if (!e.hitPlayer && distance < e.radius + PLAYER.radius + 0.3) {
+        if (!e.hitPlayer && distance < e.radius + playerRadius() + 0.3) {
           e.hitPlayer = true
           hurtPlayer(e.stats.damage)
           const len = distance || 1
@@ -1476,22 +2273,22 @@ export function createGame(canvas, { onHud } = {}) {
   // ---------- Spieler ----------
   function updatePlayer(dt) {
     const p = state.player
+    const g = state.gun
+    const s = state.stats
     p.hurt = Math.max(0, p.hurt - dt * 3)
     p.recoil = Math.max(0, p.recoil - dt * 9)
     p.invuln = Math.max(0, p.invuln - dt)
     p.cooldown -= dt
     // Nur bei Dauerfeuer darf der Takt leicht vorauslaufen, sonst gäbe es Salven nach Pausen
-    const slot = activeSlot()
-    if (!firing || slot.reload > 0) p.cooldown = Math.max(0, p.cooldown)
+    if (!firing || g.reload > 0) p.cooldown = Math.max(0, p.cooldown)
     if (p.dead) return
 
-    // Nachladen der aktiven Waffe
-    if (slot.reload > 0) {
-      slot.reload -= dt
-      if (slot.reload <= 0) {
-        slot.reload = 0
-        slot.mag = activeWeapon().mag
-      }
+    // Nachladen: Fortschritt nach dem aktuellen Nachladetempo (Kill Rush, Blessed wirken sofort)
+    if (g.reload > 0) {
+      g.reload -= dt / s.reloadTime
+      if (g.reload <= 0) finishReload()
+    } else if (s.fx.overclock && !firing && g.mag < s.mag) {
+      g.mag = Math.min(s.mag, g.mag + s.mag * 0.25 * dt) // Tank füllt sich, wenn man nicht schießt
     }
 
     let mx = 0
@@ -1500,15 +2297,17 @@ export function createGame(canvas, { onHud } = {}) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1
     if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1
     if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1
+    state.moveInput = !!(mx || mz)
     const len = Math.hypot(mx, mz) || 1
-    const maxSpeed = state.stats.speed
+    // Beim Schießen läuft man langsamer (Run & Gun hebt das auf, Stille hält einen an)
+    const maxSpeed = s.moveSpeed * (firing && g.reload <= 0 ? s.walk : 1)
     const tx = (mx / len) * maxSpeed
     const tz = (mz / len) * maxSpeed
     p.vx += (tx - p.vx) * Math.min(1, dt * 14)
     p.vz += (tz - p.vz) * Math.min(1, dt * 14)
     p.x += p.vx * dt
     p.z += p.vz * dt
-    collide(p, PLAYER.radius, playerBlocks)
+    collide(p, playerRadius(), playerBlocks)
     const speed = Math.hypot(p.vx, p.vz)
     p.moving = Math.min(1, speed / PLAYER.speed)
     p.phase += dt * speed * 2.4
@@ -1519,7 +2318,7 @@ export function createGame(canvas, { onHud } = {}) {
     // Health-Packs einsammeln
     for (let i = state.pickups.length - 1; i >= 0; i--) {
       const pk = state.pickups[i]
-      if (Math.hypot(pk.x - p.x, pk.z - p.z) < PLAYER.pickupRadius && collectHealth(pk)) {
+      if (Math.hypot(pk.x - p.x, pk.z - p.z) < PLAYER.pickupRadius * s.charSize && collectHealth(pk)) {
         scene.remove(pk.mesh)
         state.pickups.splice(i, 1)
       }
@@ -1551,9 +2350,14 @@ export function createGame(canvas, { onHud } = {}) {
       flowTimer = 0.08
     }
 
+    updateStats()
     updatePlayer(dt)
+    updateAuras(dt)
+    updateSummons(dt)
     updateBullets(dt)
     updateFlames(dt)
+    updateGusts(dt)
+    updateFires(dt)
     updateBlobs(dt)
     updateHazards(dt)
     updateEnemies(dt)
@@ -1564,7 +2368,7 @@ export function createGame(canvas, { onHud } = {}) {
       b.t -= dt
       if (b.t <= 0) {
         state.pendingBlasts.splice(i, 1)
-        explode(b.x, b.z, b.radius, b.damage, b.color, b.selfDamage)
+        explode(b.x, b.z, b.radius, b.damage, b.color, b.selfDamage, { src: b.src ?? 'blast', burn: b.burn ?? 0 })
       }
     }
 
@@ -1660,6 +2464,7 @@ export function createGame(canvas, { onHud } = {}) {
       f.color.copy(FLAME_HOT).lerp(FLAME_COOL, k)
       tracers.push({ x: f.x, y: GUN_HEIGHT - k * 0.3, z: f.z, angle: f.angle, length: 0.5 + k * 0.6, width: 0.18 + k * 0.55, color: f.color })
     }
+    drawExtras(p)
     fx.drawTracers(tracers)
     fx.drawBlobs(state.blobs, time)
     fx.drawOrbs(state.orbs, time)
@@ -1680,13 +2485,104 @@ export function createGame(canvas, { onHud } = {}) {
     emitHud()
   }
 
+  // Beschwörungen, Böen, Blitze, Schild und Seelenherzen als Leuchtboxen
+  function drawExtras(p) {
+    const C = SUMMON_COLORS
+    const box = (x, y, z, angle, length, width, color) => tracers.push({ x, y, z, angle, length, width, color })
+    const f = state.stats.fx
+    for (const m of state.summons) {
+      switch (m.kind) {
+        case 'drake':
+          if (!drakeHatched(m)) {
+            box(m.x, m.y + Math.abs(Math.sin(time * 6)) * 0.08, m.z, time * 0.5, 0.5, 0.42, C.egg)
+          } else {
+            const yaw = Math.atan2(aim.x - m.x, aim.z - m.z)
+            box(m.x, m.y, m.z, yaw, 0.8, 0.34, C.drake)
+            box(m.x, m.y + 0.05 + Math.sin(time * 14) * 0.12, m.z, yaw + Math.PI / 2, 1.3, 0.1, C.wing)
+          }
+          break
+        case 'spirit':
+          box(m.x, m.y, m.z, time * 2, 0.3, 0.3, C.spirit)
+          break
+        case 'lens': {
+          const r = f.focal ? 0.34 : 0.68
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + time
+            box(m.x + Math.sin(a) * r, m.y, m.z + Math.cos(a) * r, a + Math.PI / 2, 0.28 * r * 1.4, 0.06, C.lens)
+          }
+          break
+        }
+        case 'blade':
+          box(m.x, m.y, m.z, m.angle + (m.slot ?? 0), 1.1, 0.12, f.shadowEdge ? C.shadow : C.blade)
+          break
+        case 'spear':
+          box(m.x, m.y, m.z, m.dir ?? 0, 1.2, 0.08, C.spear)
+          break
+        case 'bug':
+          box(m.x, m.y + Math.sin(time * 10) * 0.08, m.z, time * 4, 0.2, 0.2, C.bug)
+          break
+      }
+    }
+    for (const g of state.gusts) {
+      for (let k = 0; k < 3; k++) {
+        const a = g.angle + Math.PI / 2
+        const o = (k - 1) * 0.6
+        box(g.x + Math.sin(a) * o, 0.5 + k * 0.25, g.z + Math.cos(a) * o, g.angle + Math.sin(time * 12 + k) * 0.3, 0.9, 0.12, C.gust)
+      }
+    }
+    // Blitze: Kette kleiner Würfel vom Himmel zum Boden
+    for (const b of state.bolts) {
+      let x = b.x
+      let z = b.z
+      for (let k = 0; k < 18; k++) {
+        const y = k * 0.4
+        x += Math.sin(b.seed + k * 2.3) * 0.12
+        z += Math.cos(b.seed + k * 1.7) * 0.12
+        box(x, y, z, 0, 0.16, 0.16, C.bolt)
+      }
+    }
+    if (state.shield.up) {
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2 + time * 1.5
+        const r = 0.85 * state.stats.charSize
+        box(p.x + Math.sin(a) * r, 0.9 + Math.sin(time * 3 + k) * 0.1, p.z + Math.cos(a) * r, a + Math.PI / 2, 0.3, 0.05, C.shield)
+      }
+    }
+    for (let k = 0; k < state.soul.hearts; k++) {
+      const a = (k / state.soul.hearts) * Math.PI * 2 - time * 2
+      box(p.x + Math.sin(a) * 0.6, 2.2 * state.stats.charSize, p.z + Math.cos(a) * 0.6, a, 0.16, 0.16, C.soul)
+    }
+  }
+
+  // Aktive Laufzeit-Boni für die Anzeige
+  function hudBuffs() {
+    const d = state.buffs
+    const f = state.stats.fx
+    const list = []
+    if (d.tailwind) list.push(`TAILWIND +${d.tailwind * 10} %`)
+    if (d.shadow) list.push(`SHADOW STEP ×${d.shadow}`)
+    if (d.anger > 0) list.push(`ANGER ${Math.ceil(d.anger)}s`)
+    if (d.fresh > 0) list.push('FRESH MAG')
+    if (d.thrill > 0) list.push('THRILL')
+    if (d.dynamo > 0) list.push('DYNAMO')
+    if (f.killRush && d.killRush) list.push(`KILL RUSH +${d.killRush * 5} %`)
+    const egg = state.summons.find((m) => m.kind === 'drake' && !drakeHatched(m))
+    if (egg) {
+      const left = Math.max(0, Math.ceil(180 - (state.runTime - egg.born)))
+      list.push(`DRACHEN-EI ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`)
+    }
+    return list
+  }
+
   function emitHud() {
     const p = state.player
+    const s = state.stats
+    const g = state.gun
     const boss = state.boss && !state.boss.dead ? state.boss : null
     const hud = {
       hp: Math.max(0, Math.ceil(p.hp)),
       maxHp: p.maxHp,
-      armor: Math.round(state.stats.armor * 100),
+      hearts: s.hearts,
       wave: state.wave,
       left: state.roster.length + state.enemies.filter((e) => !e.dead).length + (state.bossTimer > 0 ? 1 : 0),
       score: state.score,
@@ -1696,20 +2592,32 @@ export function createGame(canvas, { onHud } = {}) {
       xp: Math.floor(state.xp),
       xpNext: xpNext(state.level),
       gadget: state.gadget,
-      weapons: build.slots.map((slot, i) => {
-        const w = state.wstats[i]
-        return {
-          slot: i + 1,
-          id: slot.id,
-          name: w.name,
-          level: slot.level,
-          evo: !!w.evolution,
-          mag: slot.mag,
-          magSize: w.mag,
-          reload: slot.reload > 0 ? Math.round((1 - slot.reload / w.reload) * 20) / 20 : null,
-          active: i === state.active,
-        }
-      }),
+      weapon: {
+        id: build.weapon,
+        name: WEAPONS[build.weapon].name,
+        evo: build.evolution ? EVOLUTION_BY_ID[build.evolution].name : null,
+        mag: Math.floor(g.mag),
+        magSize: s.mag,
+        reload: g.reload > 0 ? Math.round((1 - g.reload) * 20) / 20 : null,
+      },
+      defense: {
+        shield: state.shield.owned ? (state.shield.up ? 1 : Math.max(0, 1 - state.shield.t / (s.fx.stalwart ? 60 : 120))) : null,
+        soul: state.soul.hearts,
+        soulMax: soulMax(),
+        dodge: Math.round(s.dodge * 100),
+      },
+      buffs: state.phase === 'select' ? [] : hudBuffs(),
+      select:
+        state.phase === 'select'
+          ? WEAPON_IDS.map((id) => {
+              const w = WEAPONS[id]
+              return {
+                id, name: w.name, text: w.text, icon: w.icon, damage: w.damage, rate: w.rate, projectiles: w.projectiles, mag: w.mag,
+                reload: w.reload, spread: w.spread, pierce: w.flame ? '∞' : w.pierce, last: id === lastWeapon,
+              }
+            })
+          : null,
+      overview: state.paused || state.phase === 'over' ? buildOverview(build) : null,
       boss: boss ? { name: `KOLOSS ${roman(bossIndex(state.wave))}`, hp: Math.max(0, boss.hp / boss.maxHp) } : null,
       banner: state.banner ? { title: state.banner.title, sub: state.banner.sub, boss: !!state.banner.boss } : null,
       message: state.message?.text ?? null,
@@ -1723,15 +2631,14 @@ export function createGame(canvas, { onHud } = {}) {
       choice: state.choice
         ? {
             source: state.choice.source,
-            cards: state.choice.cards.map(({ kind, title, text, icon, tag }) => ({ kind, title, text, icon, tag })),
-            replace: state.choice.replace,
+            cards: state.choice.cards.map(({ kind, title, text, icon, tag, color, tier }) => ({ kind, title, text, icon, tag, color, tier: tier ?? 0 })),
             more: state.picks.length,
           }
         : null,
       result: state.result,
-      skins: SKINS.map((s) => ({
-        id: s.id, name: s.name, wave: s.wave, unlocked: skinsUnlocked.has(s.id), active: s.id === skinId,
-        color: `#${s.body.toString(16).padStart(6, '0')}`, rainbow: !!s.rainbow,
+      skins: SKINS.map((sk) => ({
+        id: sk.id, name: sk.name, wave: sk.wave, unlocked: skinsUnlocked.has(sk.id), active: sk.id === skinId,
+        color: `#${sk.body.toString(16).padStart(6, '0')}`, rainbow: !!sk.rainbow,
       })),
     }
     const key = JSON.stringify(hud)
@@ -1750,7 +2657,7 @@ export function createGame(canvas, { onHud } = {}) {
   function loop(now) {
     const dt = Math.min(0.05, (now - (lastTime || now)) / 1000)
     lastTime = now
-    const frozen = state.paused || !!state.choice
+    const frozen = state.paused || !!state.choice || state.phase === 'select'
     if (!frozen) {
       accumulator += dt
       while (accumulator >= STEP) {
@@ -1780,22 +2687,14 @@ export function createGame(canvas, { onHud } = {}) {
       pointer.set(x, y)
     },
     setFiring(value) {
-      firing = value && !state.choice && !state.paused
+      firing = value && !state.choice && !state.paused && state.phase !== 'select'
     },
-    selectSlot(slot) {
-      selectWeapon(slot - 1)
-    },
-    cycleWeapon,
     reload() {
       if (state.phase !== 'over') startReload()
     },
     placeBarricade,
+    chooseWeapon,
     chooseCard,
-    chooseReplace,
-    cancelReplace() {
-      if (state.choice) state.choice.replace = null
-      emitHud()
-    },
     setSkin(id) {
       if (!skinsUnlocked.has(id)) return
       applySkin(id)
@@ -1803,14 +2702,14 @@ export function createGame(canvas, { onHud } = {}) {
       emitHud()
     },
     togglePause() {
-      if (state.phase === 'over' || state.choice) return
+      if (state.phase === 'over' || state.phase === 'select' || state.choice) return
       state.paused = !state.paused
       emitHud()
     },
     pause() {
       keys.clear()
       firing = false
-      if (state.phase !== 'over' && !state.paused && !state.choice) {
+      if (state.phase !== 'over' && state.phase !== 'select' && !state.paused && !state.choice) {
         state.paused = true
         emitHud()
       }
@@ -1825,6 +2724,26 @@ export function createGame(canvas, { onHud } = {}) {
     restart() {
       if (state.phase !== 'over' && state.wave > 0) endRun(true)
       reset()
+    },
+    // Für Tests im Browser: Zustand lesen, Zeit vorspulen, Karten direkt geben
+    debug: {
+      state: () => state,
+      build: () => build,
+      step(seconds, autoChoose = true) {
+        for (let t = 0; t < seconds; t += STEP) {
+          if (state.phase === 'select' || state.paused) return
+          if (state.choice) {
+            if (!autoChoose) return
+            chooseCard(0)
+          }
+          update(STEP)
+        }
+      },
+      give(kind, id) {
+        const result = applyCard(build, { kind, id })
+        refreshStats()
+        if (result.soulHearts) grantSoul(result.soulHearts)
+      },
     },
     destroy() {
       cancelAnimationFrame(frame)

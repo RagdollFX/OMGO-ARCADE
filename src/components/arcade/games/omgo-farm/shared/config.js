@@ -34,6 +34,11 @@ export const PLAYER = {
   start: { x: 6.5, z: 8.4 },
 }
 
+// ---------- Beete ----------
+// Wie viele Beete der Hof haben darf, wächst mit dem Farm-Level (levels.js → bedLimit). Bestehende Beete
+// über dem Limit bleiben erhalten, es lassen sich nur keine neuen hacken.
+export const BEDS = { start: 24, perLevel: 6, max: 150 }
+
 // ---------- Inventar ----------
 export const INVENTORY = { hotbar: 9, bag: 27, shedBonus: 9, stack: 99 }
 

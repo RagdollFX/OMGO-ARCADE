@@ -1,218 +1,260 @@
-// OMGO ZOMBIES: Roguelike-Fortschritt eines Runs. Der Build hält gewählte Upgrades, Mastery-Stufen
-// und die beiden Waffenslots; daraus werden die tatsächlichen Spieler- und Waffenwerte berechnet.
+// OMGO ZOMBIES: Build eines Runs. Eine Waffe, gewählte Upgrades aus den Bäumen, Synergien, Relikte
+// und eine Evolution. Daraus berechnet computeStats() alle Werte mit der Stat-Formel:
+//
+//   Wert = Grundwert × Faktoren × (1 + Summe positiver Boni) × Produkt(1 − negative Boni) + flache Boni
+//
+// Positive Boni addieren sich, negative multiplizieren sich, dadurch wirken Nachteile stärker.
 // Level-up-Karten werden hier gewürfelt und angewendet. Kein three.js, damit es testbar bleibt.
+import { PLAYER, WEAPONS, STATUS, EVOLUTION_LEVEL, CARD_COUNT } from './config.js'
 import {
-  PLAYER, LIMITS, WEAPONS, BASE_WEAPONS, EVOLUTIONS, WEAPON_LEVEL_BONUS, MAX_WEAPON_LEVEL,
-  UPGRADES, MASTERY, INSTANT_HEAL, masteryBonus,
-} from './config.js'
+  TREES, UPGRADES, TREE_BY_ID, GROUPS, SYNERGIES, SYNERGY_BY_ID, RELICS, RELIC_BY_ID, EVOLUTIONS, EVOLUTION_BY_ID,
+} from './upgrades.js'
 
-export function createBuild() {
+export const REPEAT_MAX = 3 // ab Level 20 darf man Upgrades ohne `once` bis zu 3× nehmen
+const ROMAN = ['', 'I', 'II', 'III']
+
+export function createBuild(weapon = 'pistol') {
+  if (!WEAPONS[weapon]) throw new Error(`Unbekannte Waffe: ${weapon}`)
+  return { weapon, owned: {}, synergies: [], relics: [], evolution: null }
+}
+
+const count = (build, id) => build.owned[id] ?? 0
+
+// Alle Quellen von Werten und Effekten im Build, in fester Reihenfolge
+function sources(build) {
+  const list = []
+  for (const [id, n] of Object.entries(build.owned)) for (let i = 0; i < n; i++) list.push(UPGRADES[id])
+  for (const id of build.synergies) list.push(SYNERGY_BY_ID[id])
+  for (const id of build.relics) list.push(RELIC_BY_ID[id])
+  if (build.evolution) list.push(EVOLUTION_BY_ID[build.evolution])
+  return list
+}
+
+// Stat-Formel für einen einzelnen Wert. mods = [{ p }, { f }, { x }]
+export function applyFormula(base, mods) {
+  let pos = 0
+  let neg = 1
+  let flat = 0
+  let factor = 1
+  for (const m of mods) {
+    if (m.p > 0) pos += m.p
+    else if (m.p < 0) neg *= Math.max(0, 1 + m.p)
+    if (m.f) flat += m.f
+    if (m.x) factor *= m.x
+  }
+  return base * factor * (1 + pos) * neg + flat
+}
+
+function baseStats(w) {
   return {
-    upgrades: Object.fromEntries(Object.keys(UPGRADES).map((id) => [id, 0])),
-    mastery: Object.fromEntries(Object.keys(MASTERY).map((id) => [id, 0])),
-    slots: [makeSlot('pistol')],
-    used: ['pistol'], // alle Waffen, die in diesem Run benutzt wurden
+    damage: w.damage, flatDamage: 0, allDamage: 1, rate: w.rate, reload: 1, mag: w.mag, projectiles: w.projectiles,
+    spread: w.spread, pierce: w.pierce, bounce: w.bounce, bulletSpeed: w.speed, size: 1, knockback: w.knockback,
+    range: w.range, moveSpeed: PLAYER.speed, walk: PLAYER.walk, hearts: PLAYER.hearts, dodge: 0,
+    dodgeCap: PLAYER.dodgeCap, pickup: PLAYER.magnet, vision: PLAYER.vision, charSize: 1, summonDamage: 1,
+    summonRate: 1, burnDamage: 1, lightningDamage: STATUS.lightning.damage, lightningArea: 1, freezeDuration: 1,
+    curseDamage: STATUS.curse.damage, xpGain: 1,
   }
 }
 
-function makeSlot(id, level = 1) {
-  return { id, level, mag: 0, reload: 0, filled: false }
-}
-
-const up = (build, id) => build.upgrades[id] ?? 0
-const ms = (build, id) => build.mastery[id] ?? 0
-
-// ---------- Abgeleitete Werte ----------
-export function playerStats(build) {
-  const U = UPGRADES
-  return {
-    maxHp: Math.round(
-      Math.min(LIMITS.maxHp, PLAYER.hp + U.maxHp.step * up(build, 'maxHp')) + masteryBonus(MASTERY.mHealth.step, ms(build, 'mHealth')),
-    ),
-    speed: Math.min(LIMITS.speed, PLAYER.speed * (1 + U.speed.step * up(build, 'speed'))),
-    crit: Math.min(LIMITS.crit, PLAYER.crit + U.crit.step * up(build, 'crit')),
-    critDamage: Math.min(LIMITS.critDamage, PLAYER.critDamage + U.critDamage.step * up(build, 'critDamage')),
-    armor: Math.min(LIMITS.armor, PLAYER.armor + U.armor.step * up(build, 'armor')),
-    magnet: Math.min(LIMITS.magnet, PLAYER.magnet + U.magnet.step * up(build, 'magnet')),
-    pierce: up(build, 'pierce'),
-    ricochet: up(build, 'ricochet'),
-    regen: up(build, 'regen'), // HP nach je REGEN_KILLS Kills
-    masterRegen: masteryBonus(MASTERY.mRegen.step, ms(build, 'mRegen')), // HP nach je MASTERY_REGEN_KILLS Kills
-    damage: 1 + U.damage.step * up(build, 'damage') + masteryBonus(MASTERY.mDamage.step, ms(build, 'mDamage')),
-    rate: 1 + U.attackSpeed.step * up(build, 'attackSpeed') + masteryBonus(MASTERY.mAttackSpeed.step, ms(build, 'mAttackSpeed')),
-    magazine: 1 + U.magazine.step * up(build, 'magazine'),
+/**
+ * Alle Werte des Builds. extra = zusätzliche Modifikatoren aus dem laufenden Spiel
+ * (z. B. Tailwind-Stapel, Fresh Mag, Seelenherzen), im selben Format wie mods.
+ */
+export function computeStats(build, extra = []) {
+  const w = WEAPONS[build.weapon]
+  const base = baseStats(w)
+  const byStat = Object.fromEntries(Object.keys(base).map((k) => [k, []]))
+  const fx = {}
+  for (const src of sources(build)) {
+    for (const m of src.mods ?? []) byStat[m.s].push(m)
+    for (const [k, v] of Object.entries(src.fx ?? {})) fx[k] = (fx[k] ?? 0) + v
   }
-}
+  for (const m of extra) byStat[m.s].push(m)
 
-// Endgültige Werte einer Waffe im Slot (Waffenstufe × Schadensboni, Feuerrate, Magazin)
-export function weaponStats(build, slot, stats = playerStats(build)) {
-  const def = WEAPONS[slot.id]
-  const levelBonus = WEAPON_LEVEL_BONUS[Math.min(MAX_WEAPON_LEVEL, slot.level) - 1]
-  return {
-    ...def,
-    id: slot.id,
-    damage: def.damage * (1 + levelBonus) * stats.damage,
-    rate: def.rate * stats.rate,
-    mag: Math.max(1, Math.round(def.mag * stats.magazine)),
-    pierce: (def.pierce ?? 1) + stats.pierce,
-    ricochet: def.flame ? 0 : stats.ricochet,
-    cluster: def.cluster && { ...def.cluster, damage: def.cluster.damage * stats.damage },
-    burn: def.burn && { ...def.burn, damage: def.burn.damage * stats.damage },
+  const s = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, applyFormula(v, byStat[k])]))
+  s.fx = fx
+  s.weapon = build.weapon
+  s.evolution = build.evolution
+  s.flame = !!w.flame
+  s.splash = w.splash ?? 0
+  s.proc = w.proc ?? 1
+
+  // Ganzzahlige und begrenzte Werte
+  s.hearts = Math.max(1, Math.min(PLAYER.maxHearts, Math.round(s.hearts)))
+  s.maxHp = s.hearts * PLAYER.heart
+  s.projectiles = Math.max(1, Math.round(s.projectiles))
+  s.pierce = Math.max(0, Math.round(s.pierce))
+  s.bounce = Math.max(0, Math.round(s.bounce))
+  s.mag = Math.max(1, Math.round(s.mag))
+  s.spread = Math.max(0, s.spread)
+  s.walk = Math.max(0, Math.min(1, s.walk))
+  s.reload = Math.max(0.1, s.reload)
+  s.reloadTime = w.reload / s.reload
+  s.size = Math.max(0.2, s.size)
+  s.charSize = Math.max(0.5, s.charSize)
+  s.moveFactor = s.moveSpeed / PLAYER.speed
+
+  // Besondere Regeln aus Upgrades, Relikten und Evolutionen
+  if (fx.slug) {
+    s.damage *= 1 + 0.5 * (s.projectiles - 1) // jedes weitere Projektil wird zu +50 % Schaden
+    s.projectiles = 1
   }
+  if (fx.might) s.flatDamage += 2 * s.hearts
+  if (fx.windScale) s.allDamage *= Math.max(0.2, s.moveFactor)
+  if (fx.reflex) s.dodge += Math.max(0, s.moveFactor - 1) * 0.5
+  s.dodgeCap = Math.max(0, s.dodgeCap)
+  s.dodge = Math.max(0, Math.min(s.dodgeCap, s.dodge))
+
+  s.bulletDamage = (s.damage + s.flatDamage) * s.allDamage // endgültiger Schaden pro Projektil
+  s.damageFactor = s.bulletDamage / w.damage // für Effekte, die mit dem Waffenschaden skalieren
+  s.spreadRad = (s.spread * Math.PI) / 180
+  return s
 }
 
 // ---------- Karten ----------
-function evolutionFor(build, slot) {
-  if (slot.level < MAX_WEAPON_LEVEL) return null
-  return (
-    EVOLUTIONS.find((id) => {
-      const evo = WEAPONS[id]
-      return evo.from === slot.id && Object.entries(evo.requires).every(([u, lvl]) => up(build, u) >= lvl)
-    }) ?? null
-  )
+function nodeAvailable(build, node) {
+  if (node.tier === 1) return true
+  const tree = TREE_BY_ID[node.tree]
+  const tier = (t) => tree.nodes.filter((n) => n.tier === t).some((n) => count(build, n.id) > 0)
+  return node.tier === 2 ? tier(1) : tier(2)
 }
 
-export function normalUpgradesMaxed(build) {
-  return Object.entries(UPGRADES).every(([id, def]) => up(build, id) >= def.max)
+export function upgradeLimit(node, level) {
+  return node.once || level < EVOLUTION_LEVEL ? 1 : REPEAT_MAX
 }
 
-// Alle möglichen Karten mit Gewicht. ctx = { level, hp, maxHp }
-export function cardPool(build, ctx) {
+// Alle möglichen Level-up-Karten mit Gewicht. ctx = { level }
+export function cardPool(build, ctx = { level: 1 }) {
   const pool = []
-  const owned = new Set(build.slots.map((s) => s.id))
-  const evolvedFrom = new Set(build.slots.filter((s) => WEAPONS[s.id].evolution).map((s) => WEAPONS[s.id].from))
-  const stats = playerStats(build)
-
-  for (const [id, def] of Object.entries(UPGRADES)) {
-    const level = up(build, id)
-    if (level >= def.max) continue
-    // Werte, die schon an ihrer Obergrenze stehen, nicht anbieten
-    if (id === 'speed' && stats.speed >= LIMITS.speed) continue
-    if (id === 'magnet' && stats.magnet >= LIMITS.magnet) continue
-    pool.push({ kind: 'upgrade', id, level: level + 1, weight: 1 })
+  for (const node of Object.values(UPGRADES)) {
+    const n = count(build, node.id)
+    if (n >= upgradeLimit(node, ctx.level) || !nodeAvailable(build, node)) continue
+    // Tiefer im Baum etwas wahrscheinlicher, Wiederholungen seltener
+    const weight = n > 0 ? 0.35 : [0, 1, 1.25, 1.5][node.tier]
+    pool.push({ kind: 'upgrade', id: node.id, weight })
   }
-
-  build.slots.forEach((slot, index) => {
-    const evo = evolutionFor(build, slot)
-    if (evo) pool.push({ kind: 'evolution', id: evo, slot: index, weight: 4 })
-    else if (slot.level < MAX_WEAPON_LEVEL) pool.push({ kind: 'weaponLevel', id: slot.id, slot: index, level: slot.level + 1, weight: 0.9 })
-  })
-
-  const free = build.slots.length < PLAYER.slots
-  for (const id of BASE_WEAPONS) {
-    if (owned.has(id) || evolvedFrom.has(id) || WEAPONS[id].level > ctx.level) continue
-    pool.push({ kind: 'weapon', id, replace: !free, weight: free ? 1.4 : 0.6 })
-  }
-
-  if (normalUpgradesMaxed(build)) {
-    for (const id of Object.keys(MASTERY)) pool.push({ kind: 'mastery', id, level: ms(build, id) + 1, weight: 1 })
+  for (const syn of SYNERGIES) {
+    if (build.synergies.includes(syn.id) || !syn.needs.every((id) => count(build, id) > 0)) continue
+    pool.push({ kind: 'synergy', id: syn.id, weight: 2.5 })
   }
   return pool
 }
 
-// Drei zufällige, verschiedene Karten. Reichen die normalen Karten nicht, füllt Mastery auf.
-export function rollCards(build, ctx, rng = Math.random, count = 3) {
-  const pool = cardPool(build, ctx)
-  if (ctx.hp < ctx.maxHp) pool.push({ kind: 'heal', id: 'heal', weight: ctx.hp / ctx.maxHp < 0.5 ? 1.6 : 0.5 })
-
+function weightedPick(pool, n, rng) {
   const picked = []
-  while (picked.length < count && pool.length) {
-    const total = pool.reduce((sum, c) => sum + c.weight, 0)
+  const list = [...pool]
+  while (picked.length < n && list.length) {
+    const total = list.reduce((sum, c) => sum + c.weight, 0)
     let r = rng() * total
-    let index = pool.findIndex((c) => (r -= c.weight) <= 0)
-    if (index < 0) index = pool.length - 1
-    picked.push(pool.splice(index, 1)[0])
+    let index = list.findIndex((c) => (r -= c.weight) <= 0)
+    if (index < 0) index = list.length - 1
+    picked.push(list.splice(index, 1)[0])
   }
-  const masteryIds = Object.keys(MASTERY).filter((id) => !picked.some((c) => c.kind === 'mastery' && c.id === id))
-  while (picked.length < count && masteryIds.length) {
-    const id = masteryIds.splice(Math.floor(rng() * masteryIds.length), 1)[0]
-    picked.push({ kind: 'mastery', id, level: ms(build, id) + 1, weight: 1 })
-  }
-  return picked.map(({ weight, ...card }) => describeCard(build, card))
+  return picked
+}
+
+const HEAL_CARD = { kind: 'heal', id: 'heal' }
+
+// Level-up: bis zu 5 verschiedene Karten. Ist nichts mehr übrig, bleibt eine Heilkarte.
+export function rollCards(build, ctx, rng = Math.random, n = CARD_COUNT) {
+  const picked = weightedPick(cardPool(build, ctx), n, rng)
+  return (picked.length ? picked : [HEAL_CARD]).map(({ weight, ...card }) => describeCard(build, card))
+}
+
+// Boss-Belohnung: 3 Relikte, die man noch nicht hat
+export function rollRelics(build, rng = Math.random, n = 3) {
+  const pool = RELICS.filter((r) => !build.relics.includes(r.id)).map((r) => ({ kind: 'relic', id: r.id, weight: 1 }))
+  const picked = weightedPick(pool, n, rng)
+  return (picked.length ? picked : [HEAL_CARD]).map(({ weight, ...card }) => describeCard(build, card))
+}
+
+// Level 20: die drei Evolutionen der eigenen Waffe
+export function evolutionCards(build) {
+  if (build.evolution) return []
+  return EVOLUTIONS[build.weapon].map((e) => describeCard(build, { kind: 'evolution', id: e.id }))
 }
 
 // Texte für die Anzeige
 export function describeCard(build, card) {
   switch (card.kind) {
     case 'upgrade': {
-      const def = UPGRADES[card.id]
-      return { ...card, title: def.name, text: def.text(def.step), icon: def.icon, tag: `STUFE ${card.level}/${def.max}` }
-    }
-    case 'weaponLevel': {
-      const bonus = Math.round((WEAPON_LEVEL_BONUS[card.level - 1] - WEAPON_LEVEL_BONUS[card.level - 2]) * 100)
-      return { ...card, title: WEAPONS[card.id].name, text: `+${bonus} % Grundschaden`, icon: 'mdi-pistol', tag: `WAFFE ${card.level}/${MAX_WEAPON_LEVEL}` }
-    }
-    case 'weapon': {
-      const w = WEAPONS[card.id]
-      const dmg = w.pellets ? `${w.damage}×${w.pellets}` : w.damage
+      const node = UPGRADES[card.id]
+      const tree = TREE_BY_ID[node.tree]
+      const n = count(build, card.id)
       return {
-        ...card,
-        title: w.name,
-        text: `${dmg} Schaden · ${w.rate}/s · ${w.flame ? 'Tank' : 'Magazin'} ${w.mag}${card.replace ? ' · ersetzt eine Waffe' : ''}`,
-        icon: 'mdi-pistol',
-        tag: 'NEUE WAFFE',
+        ...card, title: node.name, text: node.text, icon: tree.icon, group: tree.group, color: GROUPS[tree.group].color,
+        tag: `${tree.name} ${ROMAN[node.tier]}${n ? ` · ×${n + 1}` : ''}`, tier: node.tier,
       }
     }
-    case 'evolution': {
-      const w = WEAPONS[card.id]
-      const extra = w.burn ? 'Brennende Projektile, Feuer springt über' : w.cluster ? '+3 Folgeexplosionen' : `${w.rate}/s · Magazin ${w.mag}`
-      return { ...card, title: w.name, text: `Entwickelt ${WEAPONS[w.from].name}: ${extra}`, icon: 'mdi-creation', tag: 'EVOLUTION' }
+    case 'synergy': {
+      const syn = SYNERGY_BY_ID[card.id]
+      const needs = syn.needs.map((id) => UPGRADES[id].name).join(' + ')
+      return { ...card, title: syn.name, text: `${syn.text} (${needs})`, icon: 'mdi-link-variant', color: '#ff4d5a', tag: 'SYNERGIE' }
     }
-    case 'mastery': {
-      const def = MASTERY[card.id]
-      const now = masteryBonus(def.step, card.level - 1)
-      const next = masteryBonus(def.step, card.level)
-      const fmt = (v) => (def.step < 1 ? `${Math.round(v * 1000) / 10} %` : `${Math.round(v * 10) / 10}`)
-      return { ...card, title: def.name, text: `${def.text}: +${fmt(now)} → +${fmt(next)}`, icon: def.icon, tag: `MASTERY ${card.level}` }
+    case 'relic': {
+      const relic = RELIC_BY_ID[card.id]
+      return { ...card, title: relic.name, text: relic.text, icon: 'mdi-book-open-variant', color: '#ff3dd8', tag: 'RELIKT' }
+    }
+    case 'evolution': {
+      const evo = EVOLUTION_BY_ID[card.id]
+      return { ...card, title: evo.name, text: evo.text, icon: 'mdi-creation', color: '#ff3dd8', tag: `EVOLUTION · ${WEAPONS[evo.weapon].name}` }
     }
     default:
-      return { ...card, title: 'INSTANT HEAL', text: `Heilt sofort ${INSTANT_HEAL} HP`, icon: 'mdi-medical-bag', tag: 'HEILUNG' }
+      return { ...card, title: 'ERHOLUNG', text: `Heilt ${PLAYER.heart} HP (1 Herz)`, icon: 'mdi-medical-bag', color: '#b6ff3a', tag: 'HEILUNG' }
   }
 }
 
-// Karte anwenden. replaceSlot = Index der Waffe, die eine neue Waffe ersetzt (bei vollen Slots).
-// Liefert { heal, maxHpGain, weaponSlot } für das Spiel.
-export function applyCard(build, card, replaceSlot = null) {
-  const result = { heal: 0, maxHpGain: 0, weaponSlot: null }
-  const before = playerStats(build).maxHp
+// Karte anwenden. Liefert { heal, soulHearts } für das Spiel.
+export function applyCard(build, card) {
+  const result = { heal: 0, soulHearts: 0 }
   switch (card.kind) {
-    case 'upgrade':
-      build.upgrades[card.id] = Math.min(UPGRADES[card.id].max, up(build, card.id) + 1)
-      break
-    case 'mastery':
-      build.mastery[card.id] = ms(build, card.id) + 1
-      break
-    case 'weaponLevel':
-      build.slots[card.slot].level = Math.min(MAX_WEAPON_LEVEL, build.slots[card.slot].level + 1)
-      break
-    case 'evolution':
-      build.slots[card.slot] = makeSlot(card.id, build.slots[card.slot].level)
-      result.weaponSlot = card.slot
-      break
-    case 'weapon': {
-      let index = build.slots.length
-      if (index >= PLAYER.slots) {
-        if (replaceSlot == null) throw new Error('replaceSlot fehlt')
-        index = replaceSlot
-      }
-      build.slots[index] = makeSlot(card.id)
-      result.weaponSlot = index
+    case 'upgrade': {
+      const node = UPGRADES[card.id]
+      if (!node) throw new Error(`Unbekanntes Upgrade: ${card.id}`)
+      build.owned[card.id] = count(build, card.id) + 1
+      result.soulHearts = node.fx?.soulGrant ?? 0
       break
     }
+    case 'synergy':
+      if (!build.synergies.includes(card.id)) build.synergies.push(card.id)
+      break
+    case 'relic':
+      if (!build.relics.includes(card.id)) build.relics.push(card.id)
+      break
+    case 'evolution':
+      if (EVOLUTION_BY_ID[card.id]?.weapon !== build.weapon) throw new Error('Evolution passt nicht zur Waffe')
+      build.evolution = card.id
+      break
     default:
-      result.heal = INSTANT_HEAL
+      result.heal = PLAYER.heart
   }
-  if (result.weaponSlot != null && !build.used.includes(build.slots[result.weaponSlot].id)) build.used.push(build.slots[result.weaponSlot].id)
-  result.maxHpGain = Math.max(0, playerStats(build).maxHp - before)
   return result
+}
+
+// Übersicht für das Pausenmenü
+export function buildOverview(build) {
+  return {
+    weapon: WEAPONS[build.weapon].name,
+    evolution: build.evolution ? EVOLUTION_BY_ID[build.evolution].name : null,
+    trees: TREES.filter((t) => t.nodes.some((n) => count(build, n.id))).map((t) => ({
+      id: t.id,
+      name: t.name,
+      icon: t.icon,
+      color: GROUPS[t.group].color,
+      nodes: t.nodes.map((n) => ({ name: n.name, tier: n.tier, count: count(build, n.id) })),
+    })),
+    synergies: build.synergies.map((id) => SYNERGY_BY_ID[id].name),
+    relics: build.relics.map((id) => RELIC_BY_ID[id].name.replace(/^RELIKT: /, '')),
+  }
 }
 
 // Kurzfassung für die Bestenliste
 export function buildSummary(build) {
   return {
-    weapons: [...build.used],
-    upgrades: Object.fromEntries(
-      [...Object.entries(build.upgrades), ...Object.entries(build.mastery)].filter(([, level]) => level > 0),
-    ),
+    weapons: [build.weapon],
+    evolution: build.evolution,
+    upgrades: { ...build.owned },
+    synergies: [...build.synergies],
+    relics: [...build.relics],
   }
 }

@@ -7,7 +7,7 @@ import { HELPERS } from './helperInfo.js'
 import { OBJECTS } from './objects.js'
 import { REGIONS } from './world.js'
 import { orderSlots } from './orders.js'
-import { LEVEL_MAX } from './levels.js'
+import { LEVEL_MAX, bedLimit } from './levels.js'
 
 /** Freischaltungen genau dieses Levels: [{ kind, name, icon }] (icon = Schlüssel für store.iconOf) */
 export function unlocksAt(level) {
@@ -26,6 +26,8 @@ export function unlocksAt(level) {
   for (const r of REGIONS)
     if (r.cost && (r.minLevel ?? 1) === level)
       out.push({ kind: 'land', name: r.name, icon: null, mdi: 'mdi-map-plus' })
+  if (level > 1 && bedLimit(level) > bedLimit(level - 1))
+    out.push({ kind: 'beds', name: `${bedLimit(level)} Beete`, icon: null, mdi: 'mdi-sprout' })
   if (level > 1 && orderSlots(level) > orderSlots(level - 1))
     out.push({
       kind: 'orders',

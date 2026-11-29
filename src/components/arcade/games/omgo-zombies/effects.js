@@ -27,6 +27,9 @@ function finish(mesh, count) {
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
 }
 
+// Kugeln, Flammen, Beschwörungen, Böen und Blitzsegmente teilen sich diesen Vorrat
+const TRACER_MAX = 1200
+
 export function createEffects(scene) {
   const disposables = []
   const keep = (x) => (disposables.push(x), x)
@@ -36,12 +39,12 @@ export function createEffects(scene) {
     scene,
     keep(new THREE.BoxGeometry(1, 1, 1)),
     keep(new THREE.MeshBasicMaterial({ toneMapped: false })),
-    400,
+    TRACER_MAX,
   )
 
   // Projektile zeichnet das Spiel selbst, hier nur die Darstellung: { x, y, z, angle, length, width, color }
   function drawTracers(list) {
-    const n = Math.min(list.length, 400)
+    const n = Math.min(list.length, TRACER_MAX)
     for (let i = 0; i < n; i++) {
       const t = list[i]
       q.setFromEuler(e.set(0, t.angle, 0))

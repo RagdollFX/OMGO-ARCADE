@@ -1,5 +1,5 @@
-// OMGO ZOMBIES: alle Balancing-Werte an einer Stelle – Spieler, Waffen, Gegner, Wellen, Bosse,
-// XP, Upgrades, Punkte. Das Spiel ist endlos: Alle Wellenwerte werden aus Formeln berechnet,
+// OMGO ZOMBIES: alle Balancing-Werte an einer Stelle – Spieler, Waffen, Statuseffekte, Gegner,
+// Wellen, Bosse, XP, Punkte. Upgrade-Bäume, Synergien, Relikte und Evolutionen stehen in upgrades.js. Das Spiel ist endlos: Alle Wellenwerte werden aus Formeln berechnet,
 // es gibt keine letzte Welle.
 //
 // Einheiten: 1 = eine Bodenkachel, Zeiten in Sekunden. Die Planungswerte sind in Pixeln bei einer
@@ -9,128 +9,99 @@ export const PX = 0.03
 const px = (value) => Math.round(value * PX * 100) / 100
 
 // ---------- Spieler ----------
+// Leben zählt in Herzen zu je PLAYER.heart HP (Start 4 Herzen = 100 HP, höchstens 20 Herzen).
+// walk = Anteil der Laufgeschwindigkeit beim Schießen, vision = Sichtradius (Blendung, Ziele).
 export const PLAYER = {
-  hp: 100,
+  hearts: 4,
+  heart: 25,
+  maxHearts: 20,
   speed: px(240),
+  walk: 0.6,
   radius: 0.42,
-  crit: 0.05, // kritische Trefferchance
-  critDamage: 1.75, // kritischer Schadensmultiplikator
-  armor: 0, // Schadensreduktion
   invulnerable: 0.65, // Unverwundbarkeit nach erlittenem Schaden
   magnet: px(90), // XP-Einsammelradius
-  slots: 2, // Waffenplätze
+  vision: 11,
+  dodgeCap: 0.7,
+  dodgeDecay: 0.85, // jedes Ausweichen in Folge senkt die Chance auf × 0,85, ein Treffer setzt zurück
   pickupRadius: 0.8, // Health-Packs einsammeln
 }
-
-// Obergrenzen der normalen Upgrades (Mastery zählt getrennt)
-export const LIMITS = {
-  maxHp: 200,
-  speed: px(320),
-  crit: 0.4,
-  critDamage: 2.5,
-  armor: 0.35,
-  magnet: px(250),
-}
+export const PLAYER_HP = PLAYER.hearts * PLAYER.heart
 
 // ---------- Waffen ----------
-// rate = Schuss pro Sekunde, mag = Magazin, reload = Nachladezeit, level = ab diesem Spielerlevel
-// im Level-up-Pool. speed/spread/range/color/tracer betreffen nur Flugbahn und Darstellung.
-// Alle Waffen haben unbegrenzte Reserve, müssen aber nachgeladen werden.
+// Eine Waffe pro Run, gewählt vor dem Start. Werte wie auf der Waffenkarte:
+// damage = Schaden pro Projektil, rate = Schuss/s, projectiles = Projektile pro Schuss, mag = Magazin,
+// reload = Nachladezeit (s), spread = Streuung (Grad), knockback, speed = Geschosstempo,
+// pierce = zusätzlich durchschlagene Gegner, bounce = Abpraller, proc = Faktor auf Treffer-Chancen.
+// range/color/tracer/shake betreffen nur Flugbahn und Darstellung.
 export const WEAPONS = {
   pistol: {
-    name: 'PISTOLE', level: 1, damage: 22, rate: 4, mag: 12, reload: 1.2,
-    speed: 42, spread: 0.03, range: 26, color: 0xffd34d, shake: 0.04, tracer: [0.06, 0.9],
+    name: 'PISTOLE', damage: 22, rate: 4, projectiles: 1, mag: 6, reload: 1, spread: 0, knockback: 2,
+    speed: 42, pierce: 0, bounce: 0, proc: 1, range: 26, color: 0xffd34d, shake: 0.05, tracer: [0.06, 0.9],
+    icon: 'mdi-pistol',
+    text: 'Solide Startwaffe',
   },
   smg: {
-    name: 'SMG', level: 2, damage: 11, rate: 11, mag: 36, reload: 1.5,
-    speed: 44, spread: 0.12, range: 22, color: 0xffb13b, shake: 0.04, tracer: [0.05, 0.8],
+    name: 'SMG', damage: 9, rate: 9, projectiles: 1, mag: 24, reload: 1.6, spread: 10, knockback: 1,
+    speed: 44, pierce: 0, bounce: 0, proc: 0.6, range: 22, color: 0xffb13b, shake: 0.04, tracer: [0.05, 0.8],
+    icon: 'mdi-flash',
+    text: 'Viele kleine Treffer',
   },
   shotgun: {
-    name: 'SHOTGUN', level: 3, damage: 12, pellets: 8, rate: 1.1, mag: 6, reload: 2,
-    speed: 38, spread: 0.42, range: 13, color: 0xff8a3b, shake: 0.22, tracer: [0.06, 0.8],
+    name: 'SHOTGUN', damage: 11, rate: 5, projectiles: 4, mag: 2, reload: 1, spread: 45, knockback: 1,
+    speed: 38, pierce: 1, bounce: 0, proc: 0.6, range: 11, color: 0xff8a3b, shake: 0.2, tracer: [0.06, 0.8],
+    icon: 'mdi-dots-triangle',
+    text: 'Kurze Reichweite, Schrot durchschlägt',
   },
   rifle: {
-    name: 'ASSAULT RIFLE', level: 5, damage: 18, rate: 7.5, mag: 30, reload: 1.8,
-    speed: 50, spread: 0.05, range: 28, color: 0xfff07a, shake: 0.06, tracer: [0.06, 1.0],
+    name: 'ASSAULT RIFLE', damage: 16, rate: 6, projectiles: 1, mag: 20, reload: 1.6, spread: 4, knockback: 1,
+    speed: 50, pierce: 0, bounce: 0, proc: 0.75, range: 28, color: 0xfff07a, shake: 0.06, tracer: [0.06, 1.0],
+    icon: 'mdi-ammunition',
+    text: 'Ausgewogen, großes Magazin',
   },
   sniper: {
-    name: 'SNIPER', level: 8, damage: 120, rate: 1.1, mag: 5, reload: 2, pierce: 3, // trifft 1 + 2 Zombies
-    speed: 85, spread: 0, range: 42, color: 0x9ef7ff, shake: 0.16, tracer: [0.09, 2.2],
+    name: 'SNIPER', damage: 110, rate: 1.2, projectiles: 1, mag: 4, reload: 1.6, spread: 0, knockback: 5,
+    speed: 85, pierce: 2, bounce: 0, proc: 1.5, range: 42, color: 0x9ef7ff, shake: 0.16, tracer: [0.09, 2.2],
+    icon: 'mdi-crosshairs-gps',
+    text: 'Langsam, durchschlägt 2 Zombies',
   },
   flamer: {
-    name: 'FLAMETHROWER', level: 10, damage: 14, rate: 8, mag: 80, reload: 2.5, // rate = Ticks pro Sekunde, mag = Tank
-    flame: { range: px(180), cone: 0.42 },
-    color: 0xff7a1a, shake: 0.02,
+    name: 'FLAMETHROWER', damage: 5, rate: 7, projectiles: 1, mag: 40, reload: 1.6, spread: 48, knockback: 0.6,
+    speed: 0, pierce: 999, bounce: 0, proc: 0.35, range: px(180), color: 0xff7a1a, shake: 0.02,
+    flame: true, // trifft alles im Kegel (spread = Kegelbreite), jeder Treffer setzt 1 Brand-Stapel
+    icon: 'mdi-fire',
+    text: 'Kurzer Kegel, jeder Treffer brennt',
   },
   rocket: {
-    name: 'ROCKET LAUNCHER', level: 13, damage: 100, rate: 1, mag: 5, reload: 2.4, splash: px(100),
-    speed: 21, spread: 0, range: 30, color: 0xff5a2a, shake: 0.3, tracer: [0.22, 0.55],
-  },
-
-  // Evolutionen: ersetzen die Waffe im selben Slot, behalten deren Waffenstufe
-  minigun: {
-    name: 'MINIGUN', evolution: true, from: 'rifle', requires: { attackSpeed: 3 },
-    damage: 14, rate: 20, mag: 120, reload: 3,
-    speed: 52, spread: 0.13, range: 26, color: 0xffe14d, shake: 0.07, tracer: [0.06, 1.0],
-  },
-  dragon: {
-    name: 'DRAGON BREATH', evolution: true, from: 'shotgun', requires: { pierce: 2 },
-    damage: 12, pellets: 8, rate: 1.1, mag: 6, reload: 2,
-    burn: { damage: 30, duration: 3, spread: 1.6 }, // spread = Ansteckungen pro Sekunde bei Kontakt
-    speed: 38, spread: 0.42, range: 13, color: 0xff4a1a, shake: 0.24, tracer: [0.08, 0.9],
-  },
-  cluster: {
-    name: 'CLUSTER LAUNCHER', evolution: true, from: 'rocket', requires: { damage: 3 },
-    damage: 100, rate: 1, mag: 5, reload: 2.4, splash: px(100),
-    cluster: { count: 3, damage: 40, radius: px(55) },
-    speed: 21, spread: 0, range: 30, color: 0xff3dd8, shake: 0.32, tracer: [0.24, 0.6],
+    name: 'ROCKET LAUNCHER', damage: 70, rate: 1.4, projectiles: 1, mag: 4, reload: 1.8, spread: 0, knockback: 3,
+    speed: 21, pierce: 0, bounce: 0, proc: 1, range: 30, splash: px(100), color: 0xff5a2a, shake: 0.3, tracer: [0.22, 0.55],
+    icon: 'mdi-rocket-launch',
+    text: 'Explodiert, trifft Gruppen',
   },
 }
+export const WEAPON_IDS = Object.keys(WEAPONS)
 
-export const BASE_WEAPONS = Object.keys(WEAPONS).filter((id) => !WEAPONS[id].evolution)
-export const EVOLUTIONS = Object.keys(WEAPONS).filter((id) => WEAPONS[id].evolution)
-
-// Waffenstufen 1–5: Bonus auf den Grundschaden
-export const WEAPON_LEVEL_BONUS = [0, 0.1, 0.2, 0.3, 0.4]
-export const MAX_WEAPON_LEVEL = WEAPON_LEVEL_BONUS.length
-
-// ---------- Upgrades (Level-up-Karten) ----------
-// step = Wert pro Stufe, max = Höchststufe. Gleichartige Boni addieren sich innerhalb der Kategorie.
-export const UPGRADES = {
-  damage: { name: 'DAMAGE BOOST', step: 0.12, max: 5, icon: 'mdi-sword', text: (s) => `+${pct(s)} Waffenschaden` },
-  attackSpeed: { name: 'ATTACK SPEED', step: 0.1, max: 5, icon: 'mdi-flash', text: (s) => `+${pct(s)} Feuerrate` },
-  magazine: { name: 'EXTENDED MAGAZINE', step: 0.2, max: 3, icon: 'mdi-ammunition', text: (s) => `+${pct(s)} Magazin` },
-  crit: { name: 'CRITICAL STRIKE', step: 0.07, max: 5, icon: 'mdi-target', text: (s) => `+${pct(s)} Kritische Trefferchance` },
-  critDamage: { name: 'CRITICAL DAMAGE', step: 0.15, max: 5, icon: 'mdi-star-four-points', text: (s) => `+${pct(s)} Kritischer Schaden` },
-  speed: { name: 'MOVEMENT SPEED', step: 0.08, max: 4, icon: 'mdi-run-fast', text: (s) => `+${pct(s)} Laufgeschwindigkeit` },
-  maxHp: { name: 'MAX HEALTH', step: 20, max: 5, icon: 'mdi-heart-plus', text: (s) => `+${s} max. HP (und +${s} HP)` },
-  armor: { name: 'ARMOR', step: 0.07, max: 5, icon: 'mdi-shield-half-full', text: (s) => `+${pct(s)} Schadensreduktion` },
-  pierce: { name: 'BULLET PIERCE', step: 1, max: 2, icon: 'mdi-arrow-collapse-right', text: () => 'Kugeln durchschlagen +1 Zombie' },
-  ricochet: { name: 'RICOCHET', step: 1, max: 2, icon: 'mdi-call-split', text: () => 'Kugeln prallen +1-mal ab' },
-  magnet: { name: 'XP MAGNET', step: px(40), max: 4, icon: 'mdi-magnet', text: () => '+40 Einsammelradius' },
-  regen: { name: 'REGENERATION', step: 1, max: 3, icon: 'mdi-water-plus', text: () => '+1 HP nach je 12 Kills' },
-}
-export const REGEN_KILLS = 12
-
-// Sofortheilung: beliebig oft, erscheint nur bei fehlenden HP
-export const INSTANT_HEAL = 25
-
-// Endless Mastery: unbegrenzt, wirkt mit abnehmendem Ertrag (Bonus = step × √Stufe)
-export const MASTERY = {
-  mDamage: { name: 'MASTER DAMAGE', step: 0.03, icon: 'mdi-sword-cross', text: 'Grundschaden' },
-  mAttackSpeed: { name: 'MASTER ATTACK SPEED', step: 0.02, icon: 'mdi-flash-outline', text: 'Feuerrate' },
-  mHealth: { name: 'MASTER HEALTH', step: 5, icon: 'mdi-heart-outline', text: 'max. HP' },
-  mRegen: { name: 'MASTER REGENERATION', step: 1, icon: 'mdi-water-outline', text: 'HP nach je 30 Kills' },
-}
-export const MASTERY_REGEN_KILLS = 30
-export const masteryBonus = (step, level) => step * Math.sqrt(level)
-
-function pct(value) {
-  return `${Math.round(value * 100)} %`
+// ---------- Statuseffekte ----------
+// Feste Grundwerte; sie wachsen nur über eigene Boni (Brandschaden, Blitzschaden, Freeze-Dauer).
+// Fluch und Kälteschäden (Frostbite) skalieren dagegen mit dem Waffenschaden bzw. den Max-HP.
+export const STATUS = {
+  burn: { dps: 3.3, duration: 4, tick: 0.25, max: 30 }, // jeder Stapel läuft einzeln ab
+  freeze: { duration: 1.5, boss: 0.3, bossImmune: 1.2 }, // Bosse danach kurz immun
+  curse: { delay: 0.75, damage: 2 }, // nach 0,75 s Schaden = 200 % Waffenschaden
+  lightning: { damage: 24, radius: 1.1 },
+  smite: { damage: 22, radius: 3 },
 }
 
 // ---------- XP und Level ----------
-export const xpNext = (level) => Math.floor(30 + 5 * (level - 1) + 1.5 * (level - 1) ** 2)
+// Jeder kleine Gegner bringt wenige XP (siehe ENEMIES.xp). Ab Level 20 wählt man die Waffen-Evolution.
+export function xpNext(level) {
+  if (level < 20) return 10 * level - 5
+  if (level === 20) return 16 * level - 8
+  if (level < 40) return 13 * level - 6
+  if (level < 60) return 16 * level - 8
+  return level * level
+}
+export const EVOLUTION_LEVEL = 20
+export const CARD_COUNT = 5
 export const XP_ORB = { attract: 16, collect: 0.6, max: 260 }
 
 // ---------- Gegner ----------
@@ -138,28 +109,28 @@ export const XP_ORB = { attract: 16, collect: 0.6, max: 260 }
 // scale/radius/Farben für die Block-Figur.
 export const ENEMIES = {
   walker: {
-    name: 'NORMAL ZOMBIE', from: 1, hp: 65, speed: px(105), damage: 8, xp: 4, score: 100,
+    name: 'NORMAL ZOMBIE', from: 1, hp: 65, speed: px(105), damage: 8, xp: 1, score: 100,
     attackRate: 0.85, radius: 0.42, scale: 1,
     skin: 0x8fd14f, shirt: 0x6b2c8f, pants: 0x2d2a4a, eye: 0xd8ff3d,
   },
   runner: {
-    name: 'RUNNER', from: 4, hp: 42, speed: px(190), damage: 6, xp: 5, score: 120,
+    name: 'RUNNER', from: 4, hp: 42, speed: px(190), damage: 6, xp: 1, score: 120,
     attackRate: 0.6, radius: 0.36, scale: 0.82,
     skin: 0xb6e85a, shirt: 0x9a2b4f, pants: 0x3a2440, eye: 0xff4d4d,
   },
   brute: {
-    name: 'TANK', from: 6, hp: 230, speed: px(70), damage: 14, xp: 12, score: 250,
+    name: 'TANK', from: 6, hp: 230, speed: px(70), damage: 14, xp: 3, score: 250,
     attackRate: 1.2, radius: 0.72, scale: 1.65,
     skin: 0x5f9e3a, shirt: 0x3b1f63, pants: 0x1f1d33, eye: 0xffe14d,
   },
   spitter: {
-    name: 'SPITTER', from: 9, hp: 58, speed: px(90), damage: 7, xp: 8, score: 160,
+    name: 'SPITTER', from: 9, hp: 58, speed: px(90), damage: 7, xp: 2, score: 160,
     attackRate: 1, radius: 0.42, scale: 1.05,
     skin: 0x4fd18f, shirt: 0x2b5f8f, pants: 0x22304a, eye: 0x3dff9e,
     range: 9, spitRate: 2.5, spitSpeed: 11,
   },
   exploder: {
-    name: 'EXPLODER', from: 12, hp: 72, speed: px(145), damage: 16, xp: 7, score: 180,
+    name: 'EXPLODER', from: 12, hp: 72, speed: px(145), damage: 16, xp: 2, score: 180,
     attackRate: 1, radius: 0.5, scale: 1.18,
     skin: 0xd8a03a, shirt: 0xa8321f, pants: 0x3a1a1a, eye: 0xffa020,
     blast: px(85), fuse: 0.6, trigger: 1.5,
@@ -257,8 +228,7 @@ export const BOSS = {
   hpFactor: 1.6,
   damage: 1.8,
   score: 3000, // × Bossindex
-  xp: 60, // × Bossindex
-  heal: 30,
+  heal: 30, // Bosse geben keine XP, sondern ein Relikt (1 aus 3)
   spawnDelay: 4, // so lange nach Wellenbeginn bricht er herein
 }
 
