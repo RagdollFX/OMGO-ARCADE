@@ -21,6 +21,7 @@ export const SHOP_TABS = [
 export const SHOP_ITEMS = {
   seeds: [
     ...Object.values(CROPS).map((c) => ({ id: `seed-${c.id}`, minDay: c.minDay })),
+    ...['pine', 'birch', 'oak', 'cherry', 'apple'].map((k) => ({ id: `sapling-${k}`, minDay: 1 })),
     { id: 'hay', minDay: 1 },
   ],
   decor: ['fence', 'path', 'crate', 'barrel', 'planter', 'bench', 'scarecrow', 'lantern'].map(

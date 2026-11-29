@@ -17,7 +17,8 @@ export const CRAWLER_GAME = {
   defaultItem: DEFAULT_MELEE,
   // jede Case enthält alle Waffen; welche Seltenheiten fallen können, bestimmt ihre Drop-Tabelle
   cases: CASES.map((c) => ({ ...c, items: ITEMS.map((i) => i.id) })),
-  stats: { runs: 0, kills: 0, severs: 0, bestScore: 0, bestFloor: 0 },
+  // decaps … transforms schalten Items frei (items.js, unlock)
+  stats: { runs: 0, kills: 0, severs: 0, bestScore: 0, bestFloor: 0, decaps: 0, explodes: 0, bossKills: 0, pacts: 0, secrets: 0, transforms: 0 },
   historyLimit: 10,
 }
 

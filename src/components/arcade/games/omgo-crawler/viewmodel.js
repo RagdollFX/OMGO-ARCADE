@@ -48,19 +48,19 @@ export const MELEE_REST = [0.33, -0.34, -0.67, -0.16, 0.91, 0.04] // [pos, Euler
 export const MELEE_POSES = {
   // Vorhand: hoch über die rechte Schulter ausholen, diagonal nach links unten durchziehen
   fore: {
-    windup: { pos: [0.36, -0.07, -0.56], h: [0.3, 0.8, 0.5], e: [-0.2, 0.3, -0.9] },
+    windup: { pos: [0.42, 0.0, -0.47], h: [0.42, 0.72, 0.56], e: [-0.25, 0.35, -0.9] },
     mid: { pos: [0.14, -0.16, -0.72], h: [-0.25, 0.45, -0.85], e: [-0.85, -0.5, 0] },
     end: { pos: [-0.16, -0.3, -0.66], h: [-0.75, -0.12, -0.65], e: [-0.4, -0.85, 0.3] },
   },
   // Rückhand: über die linke Schulter ausholen, nach rechts unten – Schneide führt nach rechts
   back: {
-    windup: { pos: [-0.22, -0.08, -0.52], h: [-0.32, 0.85, 0.4], e: [0.2, 0.3, -0.9] },
+    windup: { pos: [-0.27, -0.02, -0.48], h: [-0.42, 0.78, 0.48], e: [0.25, 0.35, -0.9] },
     mid: { pos: [0.16, -0.16, -0.72], h: [0.25, 0.45, -0.85], e: [0.85, -0.45, 0] },
     end: { pos: [0.33, -0.3, -0.66], h: [0.75, -0.12, -0.65], e: [0.4, -0.85, 0.3] },
   },
   // Überkopf: Kopf weit hinter den Kopf, senkrecht herunter
   over: {
-    windup: { pos: [0.19, -0.1, -0.56], h: [0.08, 0.7, 0.7], e: [0, 0, -1] },
+    windup: { pos: [0.17, 0.02, -0.45], h: [0.06, 0.56, 0.83], e: [0, 0, -1] },
     mid: { pos: [0.16, -0.12, -0.72], h: [0, 0.35, -0.94], e: [0, -1, 0] },
     end: { pos: [0.1, -0.33, -0.68], h: [0, -0.3, -0.95], e: [0, -0.95, 0.3] },
   },
@@ -128,7 +128,8 @@ function spring(state, target, rate, dt) {
 
 export function createViewmodel(mats) {
   const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.01, 10)
+  // etwas weiter als früher: das Bodycam-Objektiv (post.js) vergrößert die Bildmitte
+  const camera = new THREE.PerspectiveCamera(68, 16 / 9, 0.01, 10)
   scene.add(camera)
   const ambient = new THREE.HemisphereLight(0xc8b8d0, 0x3a2420, 2.4)
   scene.add(ambient)
@@ -484,9 +485,11 @@ export function createViewmodel(mats) {
     recoil.y.v -= 0.5 * weight
   }
 
-  function update(dt, { lookDX = 0, lookDY = 0, firing = false, sprint = 0, slide = 0, stride = 0, gait = 0, tuck = 0, melee = null }) {
+  function update(dt, { lookDX = 0, lookDY = 0, firing = false, sprint = 0, slide = 0, stride = 0, gait = 0, tuck = 0, melee = null, lead = null }) {
     if (dt <= 0) return
     time += dt
+    // Brustkamera hängt hinter dem Ziel: Arme und Waffe zeigen schon dorthin (Schultern bleiben am Körper)
+    rig.rotation.set(lead?.pitch ?? 0, lead?.yaw ?? 0, 0)
     // Wechsel
     if (pending) {
       switchT = Math.min(1, switchT + dt * 6)
@@ -500,9 +503,9 @@ export function createViewmodel(mats) {
     } else switchT = Math.max(0, switchT - dt * 4.5)
 
     // Schwung aus der Mausbewegung (Waffe hängt etwas nach)
-    spring(sway.x, Math.max(-0.08, Math.min(0.08, -lookDX * 0.000015 / dt)), 16, dt)
-    spring(sway.y, Math.max(-0.06, Math.min(0.06, lookDY * 0.000015 / dt)), 16, dt)
-    spring(sway.roll, Math.max(-0.2, Math.min(0.2, -lookDX * 0.000033 / dt)), 13, dt)
+    spring(sway.x, Math.max(-0.04, Math.min(0.04, -lookDX * 0.000006 / dt)), 16, dt)
+    spring(sway.y, Math.max(-0.03, Math.min(0.03, lookDY * 0.000006 / dt)), 16, dt)
+    spring(sway.roll, Math.max(-0.2, Math.min(0.2, -lookDX * 0.000028 / dt)), 13, dt)
     for (const r of Object.values(recoil)) {
       const rate = 18
       const impulse = r.v + rate * r.x
@@ -557,7 +560,7 @@ export function createViewmodel(mats) {
         const s = strikeCurve(t)
         if (s < 0.5) blend(poseFrom, PS.mid, s / 0.5)
         else blend(PS.mid, PS.end, (s - 0.5) / 0.5)
-        poseCur.pos.z -= 0.1 * Math.sin(Math.PI * s) // Ausfallschritt
+        poseCur.pos.z -= 0.14 * Math.sin(Math.PI * s) // Arme strecken sich in den Schlag
       } else if (m.phase === 'recover') {
         // Durchzug über das Ziel hinaus, dann schwer zurück in die Ruhelage
         if (t < 0.24) {

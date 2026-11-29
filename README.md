@@ -26,7 +26,7 @@ npm install
 | `npm run build:pages` | statische Version für GitHub Pages nach `dist-pages/` |
 | `npm run build:artifact` | statische Version für ein Claude-Artifact nach `dist-artifact/` (immer Gast-Modus) |
 | `npm run deploy:build` | Deploy-Paket für eine eigene VM nach `deploy/omgo-arcade/` |
-| `npm run thumbs:public` | öffentliche Thumbnail-Auswahl für OMGO MEMORY neu erzeugen (`thumbs-public/`) |
+| `npm run thumbs:public` | Thumbnail-Auswahl für OMGO MEMORY neu erzeugen (`thumbs-public/`, nur lokal) |
 | `npm test` | alle Tests (`npm run test:<spiel>` für einzelne Spiele) |
 
 `OMGO-Arena-online.bat` (Windows, Doppelklick): baut die Seite, startet den Arena-Server und öffnet einen
@@ -40,8 +40,12 @@ Cloudflare-Tunnel mit öffentlichem Link.
 - **Menü-Musik:** nur `menu-music.mp3` und `neon-velocity.mp3`. Weitere Songs in
   `src/components/arcade/menu-music/` laufen nur lokal; kommerzielle Songs sind per `.gitignore` aus dem
   Repository ausgeschlossen.
-- **OMGO MEMORY:** nur die 200 Creative-Thumbnails aus `thumbs-public/` (im Repository). Lokal nutzt Memory alle
-  Thumbnails aus `public/thumbs/`, wenn der Ordner da ist (aus dem Creative Manager kopiert, nicht im Repository).
+- **OMGO MEMORY:** Die Creative-Thumbnails stecken in **keinem** Build und nicht im Repository. Der Arena-Server
+  liefert sie unter `/thumbs/` aus, standardmäßig die 200er-Auswahl aus `thumbs-public/` (liegt nur lokal, per
+  `.gitignore` ausgeschlossen). Mit `--thumbs <ordner>` kann der Server einen anderen Ordner nutzen, z. B.
+  `node server/warfare-server.mjs --static dist --thumbs public/thumbs` für alle Thumbnails. Ist der Server
+  nicht erreichbar oder hat er keine Thumbnails (Artifact, GitHub Pages ohne Server, VM ohne Ordner), spielt
+  Memory mit Platzhalter-Karten. Im Vite-Dev-Server kommen die Bilder aus `public/thumbs/` bzw. `thumbs-public/`.
 
 ## GitHub Pages
 
@@ -97,7 +101,7 @@ src/stores/arcade.js           gemeinsamer Store: Credits, Cases, Inventar, Stat
 src/shared/softbody/           Softbody-Physik (OMGO SLICE)
 server/                        Arena-Server: Warfare, Racing-Lobby, Accounts, Social, YouTube-Suche
 scripts/                       Dev-Start, Builds (Pages, Artifact, Deploy), Thumbnail-Auswahl, Icon-Konverter
-thumbs-public/                 öffentliche Thumbnail-Auswahl für OMGO MEMORY
+thumbs-public/                 Thumbnail-Auswahl für OMGO MEMORY (nur lokal, vom Arena-Server ausgeliefert)
 tests/                         node --test, pro Spiel ein Ordner
 ```
 

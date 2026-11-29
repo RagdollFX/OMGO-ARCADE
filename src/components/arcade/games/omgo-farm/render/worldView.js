@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { InstanceLayers, placeMatrix } from './instances.js'
 import { assetGroup } from './materials.js'
 import { objectModelKey } from '../assets/index.js'
-import { OBJECTS } from '../shared/objects.js'
+import { OBJECTS, treeScale } from '../shared/objects.js'
 import { stageOf } from '../shared/crops.js'
 import { RECIPES, jobReady } from '../shared/processing.js'
 import { ITEMS } from '../shared/items.js'
@@ -17,6 +17,7 @@ import {
   islandInside,
   isShoreTile,
   borderScenery,
+  EDGE_OBJECT_TYPES,
   tileIndex,
   W,
   H,
@@ -68,6 +69,7 @@ export function createWorldView({ scene, library, materials, ground, getState, r
       entries.get(key).push({ matrix, ref })
     }
     for (const s of borderScenery()) {
+      if (EDGE_OBJECT_TYPES.has(s.type)) continue // liegt als echtes Objekt im Spielstand
       const sc = 0.9 + hash2(Math.round(s.x * 10), Math.round(s.z * 10), 3) * 0.28
       add(objectModelKey(s.type, s.v), placeMatrix(s.x, 0, s.z, 0, sc))
       if (s.type.startsWith('tree')) treeList.push({ type: s.type, x: s.x, z: s.z, border: true })
@@ -99,7 +101,7 @@ export function createWorldView({ scene, library, materials, ground, getState, r
         0,
         cz + (hash2(o.j, o.uid, 4) - 0.5) * 0.14,
         0,
-        0.92 + h * 0.16,
+        (0.92 + h * 0.16) * (def.kind === 'tree' ? treeScale(o.g) : 1),
       )
     }
     if (def.kind === 'decor' || def.kind === 'machine')
@@ -126,7 +128,7 @@ export function createWorldView({ scene, library, materials, ground, getState, r
     )
     for (const o of state.objects) {
       const def = OBJECTS[o.type]
-      const key = objectModelKey(o.type, o.v)
+      const key = objectModelKey(o.type, o.v, o.g)
       const m = objectMatrix(o)
       add(entries, key, m, o.uid)
       const [w, d] = def.size
@@ -345,13 +347,14 @@ export function createWorldView({ scene, library, materials, ground, getState, r
   }
 
   /** Gefälltes/abgebautes Objekt verschwindet mit kleinem Kippen und Partikel-Puff */
-  function poof(objType, i, j, v, kind) {
-    const key = objectModelKey(objType, v)
+  function poof(objType, i, j, v, kind, g = null) {
+    const key = objectModelKey(objType, v, g)
     const asset = library.get(key)
     if (!asset) return
     const { root } = assetGroup(asset, materials, { cull: true })
     const def = OBJECTS[objType]
     root.position.set(i + def.size[0] / 2, 0, j + def.size[1] / 2)
+    root.scale.setScalar(treeScale(g))
     root.add(new THREE.Object3D())
     scene.add(root)
     effects.push({ root, t: 0, tree: kind === 'tree' })

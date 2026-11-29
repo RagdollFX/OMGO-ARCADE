@@ -220,11 +220,34 @@ export function createWorld(seed = 1) {
       ['mushroom', 0.012],
     ])
   }
+  // Waldrand: abbaubare Bäume, Büsche und Steine (Felder außerhalb der Grundstücke)
+  for (const e of edgeObjects()) {
+    const k = tileIndex(e.i, e.j)
+    if (inBounds(e.i, e.j) && !regionAt(e.i, e.j) && !occupied.has(k)) add(e.type, e.i, e.j, e.v)
+  }
   return { objects, soil, nextUid }
 }
 
+/** Kulisse-Typen am Waldrand, die als echte (abbaubare) Objekte im Spielstand liegen */
+export const EDGE_OBJECT_TYPES = new Set([
+  'tree-oak',
+  'tree-pine',
+  'tree-birch',
+  'tree-cherry',
+  'bush',
+  'rock-small',
+])
+
+/** Abbaubare Objekte des Waldrands (Bäume, Büsche, Steinchen) – ein Objekt pro Feld außerhalb der Grundstücke */
+export function edgeObjects() {
+  return borderScenery()
+    .filter((s) => EDGE_OBJECT_TYPES.has(s.type))
+    .map((s) => ({ type: s.type, i: Math.floor(s.x), j: Math.floor(s.z), v: s.v }))
+}
+
 /**
- * Kulisse außerhalb der Grundstücke (Waldrand): nur Darstellung, nicht gespeichert, nicht abbaubar.
+ * Kulisse außerhalb der Grundstücke (Waldrand). Bäume, Büsche und Steinchen davon werden als echte
+ * Objekte angelegt (edgeObjects, abbaubar); gezeichnet wird hier nur der Rest (Blumen).
  * Hinten (kleine x/z) hohe Bäume, vorne (zur Kamera) niedrige Büsche und Blumen, damit nichts verdeckt wird.
  */
 export function borderScenery(seed = 11) {

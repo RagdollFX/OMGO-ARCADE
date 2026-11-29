@@ -1,7 +1,7 @@
 // Kollisionen in der Ebene: Kreise (Bäume, Steine, Laternen), Rechtecke (Gebäude, Zäune, Bänke),
 // gesperrte Grundstücke, Inselrand und Teich. Bewegungen werden achsweise aufgelöst, damit man an
 // Hindernissen entlanggleitet statt hängen zu bleiben.
-import { OBJECTS } from '../shared/objects.js'
+import { OBJECTS, treeRadius } from '../shared/objects.js'
 import { isUnlocked, isWaterAt, tileIndex, W, H } from '../shared/world.js'
 
 export function createCollision(getState, rt) {
@@ -25,10 +25,14 @@ export function createCollision(getState, rt) {
     }
     for (const o of state.objects) {
       const def = OBJECTS[o.type]
-      if (!def.block) continue
+      if (!def.block || (def.kind === 'tree' && o.g === 0)) continue // Setzlinge sind begehbar
       const [w, d] = def.size
       if (def.block === 'circle') {
-        const c = { x: o.i + 0.5, z: o.j + 0.5, r: def.r }
+        const c = {
+          x: o.i + 0.5,
+          z: o.j + 0.5,
+          r: def.r * (def.kind === 'tree' ? treeRadius(o.g) : 1),
+        }
         circles.push(c)
         put(o.i, o.j, c)
       } else if (def.block === 'box') {

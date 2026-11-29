@@ -1,6 +1,7 @@
 // OMGO CRAWLER: Dungeon-Generator, Raster-Kollision, Sichtlinien und Wegfindung (ohne three.js, in Node testbar).
 // Raster: 0 = Wand, 1 = Boden. Zelle (x, y) liegt in der Welt bei x..x+1 und z..z+1 (mal TILE).
 import { TILE, NAILGUN_FLOOR, AMMO_ROOM_CHANCE } from './config.js'
+import { ROOMS } from './items.js'
 
 export const WALL = 0
 export const FLOOR = 1
@@ -97,6 +98,76 @@ export function generateDungeon(seed, floor = 1) {
     }
   }
 
+  // ---------- Sonderräume (Itemsystem) ----------
+  // Kleine Sackgassen-Räume, über genau einen 1 Zelle breiten Gang ans Verlies angebunden. door = die Gangzelle am
+  // Verlies: dort sitzt das Gitter (Schatzkammer), die brüchige Wand (Geheimkammer) oder die Dornenpforte.
+  const special = []
+  const specialCells = new Set()
+  const sides = () => {
+    const s = [[0, -1], [0, 1], [-1, 0], [1, 0]]
+    for (let i = s.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1))
+      ;[s[i], s[j]] = [s[j], s[i]]
+    }
+    return s
+  }
+  function carveSpecial(role, s) {
+    for (let tries = 0; tries < 400; tries++) {
+      const x = int(2, w - s - 3)
+      const y = int(2, h - s - 3)
+      let ok = true
+      for (let yy = y - 1; yy <= y + s && ok; yy++) for (let xx = x - 1; xx <= x + s; xx++) if (grid[yy * w + xx] !== WALL) (ok = false)
+      if (!ok) continue
+      for (const [dx, dy] of sides()) {
+        let cx = dx > 0 ? x + s : dx < 0 ? x - 1 : x + (s >> 1)
+        let cy = dy > 0 ? y + s : dy < 0 ? y - 1 : y + (s >> 1)
+        const path = []
+        let found = false
+        for (let k = 0; k < 9; k++) {
+          if (cx < 1 || cy < 1 || cx >= w - 1 || cy >= h - 1) break
+          const i = cy * w + cx
+          if (grid[i] === FLOOR) {
+            found = k > 0 && !specialCells.has(i)
+            break
+          }
+          const px = dy ? 1 : 0
+          const py = dx ? 1 : 0
+          if (grid[(cy + py) * w + cx + px] !== WALL || grid[(cy - py) * w + cx - px] !== WALL) break
+          path.push([cx, cy])
+          cx += dx
+          cy += dy
+        }
+        if (!found) continue
+        for (let yy = y; yy < y + s; yy++)
+          for (let xx = x; xx < x + s; xx++) {
+            grid[yy * w + xx] = FLOOR
+            specialCells.add(yy * w + xx)
+          }
+        for (const [px, py] of path) {
+          grid[py * w + px] = FLOOR
+          specialCells.add(py * w + px)
+        }
+        const [doorX, doorY] = path[path.length - 1]
+        const room = { role, x, y, w: s, h: s, cx: x + (s >> 1), cy: y + (s >> 1), door: { x: doorX, y: doorY, dx, dy }, corridor: path.map(([px, py]) => ({ x: px, y: py })) }
+        special.push(room)
+        return room
+      }
+    }
+    return null
+  }
+  carveSpecial('treasure', 3) ?? carveSpecial('treasure', 2)
+  const roll = (r) => floor >= r.from && rng() < r.chance
+  if (roll(ROOMS.shop)) carveSpecial('shop', 4)
+  if (roll(ROOMS.secret)) carveSpecial('secret', 3)
+  if (roll(ROOMS.curse)) carveSpecial('curse', 3)
+  if (roll(ROOMS.pit)) carveSpecial('pit', 5)
+  // Sockel-/Angebotsplätze je Sonderraum (Zellen im Raum, nie auf der Gangachse vor der Tür)
+  for (const r of special) {
+    if (r.role === 'shop') r.slots = [[r.x, r.y + 1], [r.x + 1, r.y + 2], [r.x + 2, r.y + 2], [r.x + 3, r.y + 1]].map(([x, y]) => ({ x, y }))
+    else if (r.role === 'treasure' && r.w >= 3) r.slots = [{ x: r.cx, y: r.cy }, { x: r.x, y: r.y }, { x: r.x + r.w - 1, y: r.y + r.h - 1 }]
+    else r.slots = [{ x: r.cx, y: r.cy }]
+  }
+
   const taken = new Set([`${exit.x},${exit.y}`, `${start.cx},${start.cy}`])
   const freeTile = (r) => {
     for (let n = 0; n < 40; n++) {
@@ -130,7 +201,19 @@ export function generateDungeon(seed, floor = 1) {
   if (floor % 5 === 0) {
     const t = freeTile(exitRoom)
     if (t) enemies.push({ type: 'butcher', ...t })
+  } else if (enemies.length) {
+    // Elite: auf Ebenen ohne Schlächter wird ein Gegner zur stärkeren Variante (lässt ein Boss-Item fallen)
+    const brutes = enemies.filter((e) => e.type === 'brute')
+    const pick = brutes.length ? brutes[int(0, brutes.length - 1)] : enemies[int(0, enemies.length - 1)]
+    pick.elite = true
   }
+  // Pakt-Nische: Plätze im Torraum für Blutaltar / Reliquienschrein
+  const pactSpots = []
+  for (let i = 0; i < 3; i++) {
+    const t = freeTile(exitRoom)
+    if (t) pactSpots.push(t)
+  }
+  for (const r of special) for (const s of r.slots) taken.add(`${s.x},${s.y}`)
 
   // Gegenstände
   const pickups = []
@@ -144,11 +227,28 @@ export function generateDungeon(seed, floor = 1) {
       const t = freeTile(r)
       if (t) pickups.push({ type: floor >= NAILGUN_FLOOR && rng() < 0.4 ? 'nails' : 'shells', ...t })
     }
+    // ein verlorener Zahn hier und da
+    if (r !== start && rng() < 0.1) {
+      const t = freeTile(r)
+      if (t) pickups.push({ type: 'tooth', ...t })
+    }
+  }
+  const randomRoom = () => rooms[1 + Math.floor(rng() * (rooms.length - 1))]
+  // Schlüssel für die Schatzkammer (ab Ebene 2 verschlossen)
+  if (floor >= ROOMS.key.from && rng() < ROOMS.key.chance) {
+    const t = freeTile(randomRoom())
+    if (t) pickups.push({ type: 'key', ...t })
+  }
+  // eiserne Truhe (braucht einen Schlüssel)
+  if (rng() < ROOMS.chest.chance) {
+    const t = freeTile(randomRoom())
+    if (t) pickups.push({ type: 'chest', ...t })
   }
 
   // Fackeln an Raumwänden: Bodenzelle am Rand, dahinter Wand
   const torches = []
-  for (const r of rooms) {
+  // Geheimkammern bleiben dunkel (Fackellicht würde durch die Mauer verraten, wo sie liegen)
+  for (const r of [...rooms, ...special.filter((s) => s.role !== 'secret')]) {
     const candidates = []
     for (let x = r.x; x < r.x + r.w; x++) {
       candidates.push({ x, y: r.y, dx: 0, dy: -1 }, { x, y: r.y + r.h - 1, dx: 0, dy: 1 })
@@ -172,7 +272,7 @@ export function generateDungeon(seed, floor = 1) {
     if (t) pickups.push({ type: 'nailgun', ...t })
   }
 
-  return { seed, floor, w, h, grid, rooms, start: { x: start.cx, y: start.cy }, exit, enemies, pickups, torches, pillars }
+  return { seed, floor, w, h, grid, rooms, start: { x: start.cx, y: start.cy }, exit, enemies, pickups, torches, pillars, special, pactSpots }
 }
 
 export function isWall(d, x, y) {

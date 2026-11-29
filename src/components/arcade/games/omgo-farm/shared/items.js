@@ -1,11 +1,11 @@
 // Gegenstände von OMGO FARM. Jeder Gegenstand hat ein Voxel-Icon (icon = Modellschlüssel, assets/index.js).
 //
-//   cat    tool | seed | produce | animal | resource | forage | feed | decor | machine | artisan
+//   cat    tool | seed | sapling | produce | animal | resource | forage | feed | decor | machine | artisan
 //   price  Kaufpreis im Shop (fehlt = nicht kaufbar) · sell: Verkaufspreis (fehlt = nicht verkaufbar)
 //   stack  maximale Stapelgröße (Werkzeuge 1)
 import { CROPS } from './crops.js'
 import { MACHINES, RECIPES } from './processing.js'
-import { OBJECTS } from './objects.js'
+import { OBJECTS, TREE_DAYS } from './objects.js'
 
 const base = {
   hoe: {
@@ -209,6 +209,26 @@ for (const [type, mc] of Object.entries(MACHINES))
     desc: `${mc.desc} Platzieren wie Deko, mit der Spitzhacke wieder aufheben.`,
   }
 
+// Setzlinge: günstig, wachsen in TREE_DAYS Nächten (ohne Gießen) zum ausgewachsenen Baum
+const SAPLINGS = {
+  pine: { name: 'Tannen-Setzling', price: 12 },
+  birch: { name: 'Birken-Setzling', price: 12 },
+  oak: { name: 'Eichen-Setzling', price: 15 },
+  cherry: { name: 'Kirschbaum-Setzling', price: 20 },
+  apple: { name: 'Apfelbaum-Setzling', price: 30, extra: ' Ausgewachsen trägt er Äpfel.' },
+}
+const saplings = {}
+for (const [kind, sp] of Object.entries(SAPLINGS))
+  saplings[`sapling-${kind}`] = {
+    name: sp.name,
+    cat: 'sapling',
+    tree: `tree-${kind}`,
+    price: sp.price,
+    sell: Math.floor(sp.price / 2),
+    icon: `sapling:${kind}`,
+    desc: `Auf ein freies Feld pflanzen – wächst jede Nacht eine Stufe und ist nach ${TREE_DAYS} Tagen ein ausgewachsener Baum. Früher fällen bringt weniger Holz.${sp.extra ?? ''}`,
+  }
+
 const SEED_NAMES = {
   carrot: 'Karottensamen',
   potato: 'Saatkartoffeln',
@@ -240,15 +260,15 @@ for (const c of Object.values(CROPS)) {
 }
 
 export const ITEMS = Object.fromEntries(
-  Object.entries({ ...base, ...seeds, ...produce, ...artisan, ...machines }).map(([id, it]) => [
-    id,
-    { id, stack: 99, ...it },
-  ]),
+  Object.entries({ ...base, ...seeds, ...saplings, ...produce, ...artisan, ...machines }).map(
+    ([id, it]) => [id, { id, stack: 99, ...it }],
+  ),
 )
 
 export const CATEGORY_NAMES = {
   tool: 'Werkzeug',
   seed: 'Saatgut',
+  sapling: 'Setzling',
   produce: 'Ernte',
   animal: 'Tierprodukt',
   resource: 'Material',

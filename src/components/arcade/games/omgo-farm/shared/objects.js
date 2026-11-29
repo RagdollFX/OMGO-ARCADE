@@ -234,3 +234,26 @@ export const isNature = (type) =>
 export const isBuilding = (type) => OBJECTS[type]?.kind === 'building'
 export const isPlaceable = (type) => ['decor', 'path', 'machine'].includes(OBJECTS[type]?.kind)
 export const isMachine = (type) => OBJECTS[type]?.kind === 'machine'
+
+// ---------- Junge Bäume (aus Setzlingen) ----------
+// Ein gepflanzter Baum trägt o.g = Wachstumstag (0 = Setzling). Jede Nacht +1, bei TREE_DAYS ist er
+// ausgewachsen und o.g fällt weg. Früher fällen geht, bringt aber anteilig weniger Holz.
+export const TREE_DAYS = 5
+export const isYoungTree = (o) =>
+  !!o && OBJECTS[o.type]?.kind === 'tree' && Number.isFinite(o.g) && o.g < TREE_DAYS
+/** Modell-Skalierung (Stufe 0 hat ein eigenes Setzling-Modell) */
+export const treeScale = (g) => (g == null || g === 0 || g >= TREE_DAYS ? 1 : 0.3 + 0.14 * g)
+/** Kollisionsradius-Faktor */
+export const treeRadius = (g) => (g == null || g >= TREE_DAYS ? 1 : 0.35 + 0.13 * g)
+/** Treffer bis zum Fallen */
+export const treeHp = (def, g) =>
+  g == null || g >= TREE_DAYS
+    ? def.hp
+    : Math.max(1, Math.round((def.hp * (g + 1)) / (TREE_DAYS + 1)))
+/** Ausbeute eines jungen Baums: nur Holz, anteilig nach Wachstum (Setzling: nichts) */
+export function youngTreeDrops(def, g) {
+  const f = g / TREE_DAYS
+  const [, min, max] = def.drops.find(([id]) => id === 'wood') ?? ['wood', 0, 0]
+  if (g <= 0) return []
+  return [['wood', Math.max(1, Math.round(min * f)), Math.max(1, Math.round(max * f))]]
+}

@@ -10,7 +10,7 @@ const env = import.meta.env ?? {}
 
 /**
  * Öffentlich ausgelieferte Version (Pages, Artifact, Deploy-Paket): nur die freigegebenen Menü-Songs
- * (core/menuMusic.js) und die öffentliche Thumbnail-Auswahl für OMGO MEMORY (thumbs-public/).
+ * (core/menuMusic.js). Thumbnails für OMGO MEMORY stecken in keinem Build, siehe thumbsBase().
  */
 export const PUBLIC_BUILD = env.VITE_PUBLIC_BUILD === '1'
 
@@ -87,3 +87,17 @@ export function arenaServer() {
 
 /** Ist ein Arena-Server erreichbar (Login, Spielstände, Multiplayer, Freunde/Chat)? Sonst direkt als Gast. */
 export const HAS_ARENA_SERVER = env.MODE === 'artifact' ? false : env.MODE === 'static' ? !!arenaServer() : true
+
+/**
+ * Woher OMGO MEMORY die Creative-Thumbnails holt (mit abschließendem /), oder null = nur Platzhalter.
+ * Die Bilder stecken in keinem Build und keinem Repository: Sie kommen ausschließlich vom Arena-Server
+ * (/thumbs/, server/warfare-server.mjs --thumbs). Im Vite-Dev-Server liefert Vite sie aus dem lokalen Ordner.
+ */
+export function thumbsBase() {
+  if (env.DEV) return `${env.BASE_URL ?? '/'}thumbs/`
+  if (!HAS_ARENA_SERVER) return null
+  const server = arenaServer()
+  if (!server) return '/thumbs/' // App kommt vom Arena-Server selbst (OMGO-Arena-online.bat, VM)
+  const u = new URL(server)
+  return `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}/thumbs/`
+}

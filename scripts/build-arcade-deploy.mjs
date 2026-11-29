@@ -2,12 +2,16 @@
 //
 //   npm run deploy:build              -> deploy/omgo-arcade/
 //   npm run deploy:build -- --with-db -> zusätzlich eine Kopie von data/arcade.db (Accounts übernehmen)
+//   npm run deploy:build -- --with-thumbs -> zusätzlich die Memory-Thumbnails aus thumbs-public/ (nur für den
+//                                     eigenen Rechner zuhause, nicht auf fremde Server hochladen)
 //
 // Inhalt von deploy/omgo-arcade/:
 //   public/       die gebaute Arcade-Seite (vite build -> dist/)
 //   server.mjs    Arena-Server als eine Datei (Spiellogik eingebaut), braucht nur das Paket "ws"
 //   package.json  Abhängigkeiten des Servers
-//   setup.sh      Installation/Update auf der VM (Node, Caddy/HTTPS, systemd), siehe Kopf der Datei
+//   setup.sh      Installation/Update auf einer Cloud-VM (Node, Caddy/HTTPS, systemd), siehe Kopf der Datei
+//   setup-home.sh Installation/Update auf einem Rechner zuhause (Node, Cloudflare-Quick-Tunnel, systemd)
+//   thumbs/       nur mit --with-thumbs
 //
 // Vor dem Schreiben wird geprüft, dass keine internen Adressen oder Creative-Daten im Paket landen
 // (Sicherheitsnetz aus der Zeit, als die Arcade noch Teil des Creative Managers war).
@@ -19,9 +23,10 @@ import { build } from 'vite'
 const root = path.resolve(import.meta.dirname, '..')
 const out = path.join(root, 'deploy', 'omgo-arcade')
 const withDb = process.argv.includes('--with-db')
+const withThumbs = process.argv.includes('--with-thumbs')
 
-// Darf nicht im öffentlichen Paket stehen (interne Creative-Manager-API). OMGO MEMORY nutzt nur die freigegebene
-// Thumbnail-Auswahl aus thumbs-public/ (öffentlicher Build, siehe vite.config.js).
+// Darf nicht im öffentlichen Paket stehen (interne Creative-Manager-API). OMGO MEMORY nutzt
+// Platzhalter oder die Thumbnails vom Arena-Server (keine im Paket, siehe vite.config.js).
 const FORBIDDEN = [/united-it\.net/i, /creativeManagerAPI/i]
 
 function walk(dir) {
@@ -86,8 +91,20 @@ fs.writeFileSync(
 )
 
 // Shell-Skript immer mit LF (git auf Windows checkt evtl. mit CRLF aus, das bricht bash)
-const setup = fs.readFileSync(path.join(root, 'scripts', 'arcade-deploy', 'setup.sh'), 'utf8').replace(/\r\n/g, '\n')
-fs.writeFileSync(path.join(out, 'setup.sh'), setup, { mode: 0o755 })
+for (const name of ['setup.sh', 'setup-home.sh']) {
+  const script = fs.readFileSync(path.join(root, 'scripts', 'arcade-deploy', name), 'utf8').replace(/\r\n/g, '\n')
+  fs.writeFileSync(path.join(out, name), script, { mode: 0o755 })
+}
+
+// Memory-Thumbnails nur auf Wunsch (für den eigenen Rechner, nicht für fremde Server)
+if (withThumbs) {
+  const thumbs = path.join(root, 'thumbs-public')
+  if (!fs.existsSync(thumbs)) console.warn('  --with-thumbs: thumbs-public/ nicht gefunden, übersprungen.')
+  else {
+    fs.cpSync(thumbs, path.join(out, 'thumbs'), { recursive: true })
+    console.log('  Memory-Thumbnails beigelegt (thumbs-public/).')
+  }
+}
 
 if (withDb) {
   const src = path.join(root, 'data', 'arcade.db')

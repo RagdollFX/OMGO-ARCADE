@@ -29,6 +29,7 @@ const REGISTRY = {
         pine: nature.treePine,
       })[kind](n(v)),
   },
+  sapling: { cull: true, build: (kind) => nature.sapling(kind) },
   stump: { cull: true, build: (v) => nature.stump(n(v)) },
   log: { cull: true, build: () => nature.log() },
   bush: { cull: true, build: (v) => nature.bush(n(v)) },
@@ -91,7 +92,7 @@ export function buildAsset(key) {
 
 // ---------- Zuordnung Objekt → Modell ----------
 
-const TREE_KIND = {
+export const TREE_KIND = {
   'tree-oak': 'oak',
   'tree-apple': 'apple',
   'tree-birch': 'birch',
@@ -100,7 +101,8 @@ const TREE_KIND = {
 }
 
 /** Modellschlüssel eines Weltobjekts (Typ + Variante) */
-export function objectModelKey(type, v = 0) {
+export function objectModelKey(type, v = 0, g = null) {
+  if (TREE_KIND[type] && g === 0) return `sapling:${TREE_KIND[type]}`
   const variants = OBJECTS[type]?.variants ?? 1
   const k = ((v % variants) + variants) % variants
   if (TREE_KIND[type]) return `tree:${TREE_KIND[type]}:${k}`
@@ -140,6 +142,7 @@ export function startupKeys() {
     if (def.kind === 'building') continue
     for (let v = 0; v < (def.variants ?? 1); v++) keys.push(objectModelKey(type, v))
   }
+  for (const kind of Object.values(TREE_KIND)) keys.push(`sapling:${kind}`)
   keys.push(
     'path:0',
     'path:1',

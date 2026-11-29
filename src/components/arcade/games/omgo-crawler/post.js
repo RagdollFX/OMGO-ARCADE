@@ -139,20 +139,35 @@ uniform float uLowHp;
 uniform float uDeath;
 uniform float uImpact;
 uniform vec2 uRes;
+uniform float uAspect;
+uniform float uLens; // Fisheye der Bodycam (Tonnenverzeichnung, Bild wird weitwinkliger gerendert)
+uniform vec2 uShutter; // Rolling Shutter: Versatz je Bildzeile aus der Kameradrehung
+uniform float uExposure; // träge Belichtungsautomatik
+uniform float uSharpen; // überschärftes Kamerabild
 varying vec2 vUv;
 float rnd(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Weitwinkel-Objektiv: die Mitte wird vergrößert, der Rand gestaucht – Ecken bleiben Ecken (kein Schwarzrand)
+vec2 lens(vec2 uv) {
+  vec2 q = (uv - 0.5) * vec2(uAspect, 1.0);
+  float r2 = dot(q, q) / (0.25 * (uAspect * uAspect + 1.0));
+  return 0.5 + (uv - 0.5) * (1.0 + uLens * r2) / (1.0 + uLens);
+}
 void main() {
-  vec2 c = vUv - 0.5;
+  // Rolling Shutter: der Sensor liest Zeile für Zeile von oben nach unten, beim schnellen Umsehen kippt das Bild
+  vec2 suv = vUv + (0.5 - vUv.y) * uShutter;
+  vec2 uv0 = lens(suv);
+  vec2 c = uv0 - 0.5;
+  vec2 cs = vUv - 0.5;
   float r2 = dot(c, c);
-  // chromatische Aberration am Rand (stärker bei Schaden)
-  float ca = (0.0015 + uHurt * 0.006) * r2 * 4.0;
+  // chromatische Aberration des billigen Weitwinkels am Rand (stärker bei Schaden)
+  float ca = (0.0032 + uHurt * 0.006) * r2 * 4.0;
   vec2 blur = vec2(0.0);
   vec3 col;
   if (uDeath > 0.0) {
     col = vec3(0.0);
     for (int i = 0; i < 6; i++) {
       vec2 o = vec2(cos(float(i) * 1.05), sin(float(i) * 1.05)) * uDeath * 0.006;
-      col += texture2D(tDiffuse, vUv + o).rgb;
+      col += texture2D(tDiffuse, uv0 + o).rgb;
     }
     col /= 6.0;
   } else if (uImpact > 0.01) {
@@ -168,25 +183,34 @@ void main() {
     }
     col /= 5.0;
   } else {
-    col.r = texture2D(tDiffuse, vUv + c * ca).r;
-    col.g = texture2D(tDiffuse, vUv).g;
-    col.b = texture2D(tDiffuse, vUv - c * ca).b;
+    col.r = texture2D(tDiffuse, uv0 + c * ca).r;
+    col.g = texture2D(tDiffuse, uv0).g;
+    col.b = texture2D(tDiffuse, uv0 - c * ca).b;
   }
+  // Nachschärfen wie bei Kamera-Firmware (helle Säume an Kanten)
+  vec2 px = 1.0 / uRes;
+  vec3 nb = (texture2D(tDiffuse, uv0 + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, uv0 - vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, uv0 + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, uv0 - vec2(0.0, px.y)).rgb) * 0.25;
+  col = max(vec3(0.0), col + (texture2D(tDiffuse, uv0).rgb - nb) * uSharpen);
+  col *= uExposure;
   // Farbabstimmung: kühle Schatten, warme Lichter
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(col * vec3(0.92, 0.95, 1.08), col * vec3(1.06, 0.98, 0.9), smoothstep(0.05, 0.6, l));
   col = mix(vec3(l), col, 1.08);
   // Vignette
-  col *= 1.0 - smoothstep(0.18, 0.75, r2 * 1.4) * 0.75;
+  float rs = dot(cs, cs);
+  col *= 1.0 - smoothstep(0.16, 0.75, rs * 1.4) * 0.8;
   // Schadensrand, pulsierend bei wenig Leben
-  float edge = smoothstep(0.12, 0.6, r2 * 1.5);
+  float edge = smoothstep(0.12, 0.6, rs * 1.5);
   float pulse = uLowHp * (0.5 + 0.5 * sin(uTime * 6.0));
   col = mix(col, vec3(0.45, 0.0, 0.02), edge * clamp(uHurt * 0.45 + pulse * 0.4, 0.0, 0.7));
   col = mix(col, vec3(l * 0.6, 0.0, 0.0), uDeath * 0.6);
   // Einschlag: kurz mehr Kontrast, Lichter blitzen
   col = mix(col, col * 1.25 + vec3(0.04, 0.0, 0.0), uImpact * 0.6);
-  // Filmkorn
-  col += (rnd(vUv * uRes + uTime) - 0.5) * 0.0025;
+  // Sensorrauschen: jedes Bild neu, in Lichtern und Mitteltönen sichtbar, leicht farbig
+  float n = rnd(vUv * uRes + fract(uTime * 7.31) * 91.0) - 0.5;
+  float n2 = rnd(vUv * uRes * 1.37 + fract(uTime * 3.7) * 53.0) - 0.5;
+  col *= 1.0 + n * 0.16 + vec3(n2, -n2 * 0.6, n2) * 0.06;
+  col += n * 0.0022;
   gl_FragColor = vec4(col, 1.0);
 }`
 
@@ -208,6 +232,11 @@ class ShaderPass extends Pass {
     this.quad.dispose()
   }
 }
+
+// Bodycam-Objektiv: das Bild wird mit RENDER_FOV gerendert und tonnenförmig entzerrt. Die Bildmitte wirkt dann
+// wie ~73° (vertikal), der Rand zeigt deutlich mehr – gebogene Kanten wie bei einer Brustkamera.
+export const LENS = 0.3
+export const RENDER_FOV = 87
 
 export function createPost(renderer, scene, camera, viewScene, viewCamera) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2())
@@ -256,6 +285,11 @@ export function createPost(renderer, scene, camera, viewScene, viewCamera) {
     uDeath: { value: 0 },
     uImpact: { value: 0 },
     uRes: { value: new THREE.Vector2(size.x, size.y) },
+    uAspect: { value: size.x / size.y },
+    uLens: { value: LENS },
+    uShutter: { value: new THREE.Vector2() },
+    uExposure: { value: 1 },
+    uSharpen: { value: 0.5 },
   })
   composer.addPass(finish)
   composer.addPass(new OutputPass())
@@ -266,7 +300,7 @@ export function createPost(renderer, scene, camera, viewScene, viewCamera) {
     composer,
     resetHistory() { hasHistory = false }, 
     /** lights: [{ position: Vector3, color: Color, intensity, range, halo }] */
-    update(time, lights, { hurt = 0, lowHp = 0, death = 0, impact = 0, windows = [] } = {}) {
+    update(time, lights, { hurt = 0, lowHp = 0, death = 0, impact = 0, windows = [], shutter = null, exposure = 1 } = {}) {
       camera.updateMatrixWorld()
       if (hasHistory) fog.uniforms.uPreviousVP.value.copy(lastVP)
       lastVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -292,12 +326,15 @@ export function createPost(renderer, scene, camera, viewScene, viewCamera) {
       finish.uniforms.uLowHp.value = lowHp
       finish.uniforms.uDeath.value = death
       finish.uniforms.uImpact.value = impact
+      finish.uniforms.uExposure.value = exposure
+      if (shutter) finish.uniforms.uShutter.value.set(shutter.x, shutter.y)
     },
     setSize(w, h) {
       composer.setSize(w, h)
       hasHistory = false
       fog.uniforms.uPixel.value.set(1 / composer.readBuffer.width, 1 / composer.readBuffer.height)
       finish.uniforms.uRes.value.set(w, h)
+      finish.uniforms.uAspect.value = w / h
     },
     render() {
       composer.render()

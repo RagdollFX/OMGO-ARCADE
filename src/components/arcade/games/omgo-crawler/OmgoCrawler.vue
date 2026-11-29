@@ -10,8 +10,12 @@
   blood.js + blood.worker.js (Fluid), cloth.js (Stoff), life.js (Atmosphäre, Tiere), world.js (Level), pbr.js (Materialien),
   post.js (Volumetrics, Bloom), viewmodel.js (Ego-Waffen), audio.js.
 
+  Itemsystem (nach dem Vorbild von The Binding of Isaac, Konzept: docs/crawler-itemsystem.md): items.js (Daten, Pools,
+  Werte, Freischaltungen – Node-testbar), itemsys.js (Sockel, Sonderräume, Pakte, Effekte im Spiel).
+
   Steuerung: Klick fängt die Maus, WASD laufen, Maus zielt, Linksklick schlägt/schießt, Leertaste/Shift/
-  Rechtsklick sprintet, 1–3/Q/E/Mausrad wechselt die Waffe, P/ESC pausiert.
+  Rechtsklick sprintet, 1–3/Mausrad wechselt die Waffe, E aktives Item, Q Ampulle, TAB (halten) Items und Werte,
+  P/ESC pausiert.
 -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -19,10 +23,13 @@ import { useMusicDuck } from '../../core/menuMusic.js'
 import { progressStorage } from '../../core/account.js'
 import { useArcadeStore } from '../../../../stores/arcade.js'
 import '../../core/fonts.js'
-import { BEST_FLOOR_KEY, BEST_KEY, GAME_ID, runCredits } from './config.js'
+import { BEST_FLOOR_KEY, BEST_KEY, DISCOVERED_KEY, GAME_ID, runCredits } from './config.js'
 import { createGame } from './engine.js'
+import { ITEMS, newlyUnlocked, unlockedItems } from './items.js'
 import { CRAWLER_GAME, equippedMelee } from './meta.js'
 import CrawlerArmory from './ui/CrawlerArmory.vue'
+import CrawlerCollection from './ui/CrawlerCollection.vue'
+import ItemBadge from './ui/ItemBadge.vue'
 
 const emit = defineEmits(['exit'])
 
@@ -59,6 +66,29 @@ const writeNumber = (key, value) => {
   }
 }
 
+// ---------- Itemsystem: Freischaltungen und Sammlung ----------
+const crawlerStats = () => ({ ...arcade.gameStats(GAME_ID) })
+const readDiscovered = () => {
+  try {
+    const list = JSON.parse(progressStorage.getItem(DISCOVERED_KEY) || '[]')
+    return Array.isArray(list) ? list.filter((id) => ITEMS[id]) : []
+  } catch {
+    return []
+  }
+}
+const discovered = ref(readDiscovered())
+function onDiscover(id) {
+  if (discovered.value.includes(id)) return
+  discovered.value = [...discovered.value, id]
+  try {
+    progressStorage.setItem(DISCOVERED_KEY, JSON.stringify(discovered.value))
+  } catch {
+    // ohne Speicher gilt die Sammlung nur für diese Sitzung
+  }
+}
+const collection = ref(false)
+const discoveredCount = computed(() => discovered.value.filter((id) => id !== 'trockenfleisch').length)
+
 function onGameOver(r) {
   const prevBest = readNumber(BEST_KEY)
   const prevFloor = readNumber(BEST_FLOOR_KEY)
@@ -66,18 +96,21 @@ function onGameOver(r) {
   if (newBest) writeNumber(BEST_KEY, r.score)
   if (r.floor > prevFloor) writeNumber(BEST_FLOOR_KEY, r.floor)
   const credits = runCredits(r)
+  let unlocked = []
   try {
+    const before = crawlerStats()
     if (credits > 0) arcade.earnCredits(credits, { gameId: GAME_ID, reason: 'crawler:run' })
     arcade.recordSession(GAME_ID, {
-      add: { runs: 1, kills: r.kills, severs: r.severs },
+      add: { runs: 1, kills: r.kills, severs: r.severs, decaps: r.decaps, explodes: r.explodes, bossKills: r.bossKills, pacts: r.pacts, secrets: r.secrets, transforms: r.transforms },
       max: { bestScore: r.score, bestFloor: r.floor },
       history: { score: r.score, floor: r.floor, kills: r.kills },
     })
+    unlocked = newlyUnlocked(before, crawlerStats())
   } catch {
     // Statistik ist Beiwerk – das Spiel läuft weiter
   }
   document.exitPointerLock?.()
-  return { credits, newBest, best: Math.max(prevBest, r.score), bestFloor: Math.max(prevFloor, r.floor) }
+  return { credits, newBest, best: Math.max(prevBest, r.score), bestFloor: Math.max(prevFloor, r.floor), unlocked: unlocked.length }
 }
 
 const hpRatio = computed(() => (hud.value ? hud.value.hp / hud.value.maxHp : 1))
@@ -111,6 +144,7 @@ function begin() {
 function onPointerDown(event) {
   const mode = hud.value?.mode
   if (armory.value) return
+  if (collection.value) return
   if (mode === 'title' || mode === 'paused') return begin()
   if (mode === 'dead') return
   if (!locked.value) lockPointer()
@@ -137,6 +171,25 @@ function onWheel(event) {
   game?.cycleWeapon(Math.sign(event.deltaY))
 }
 
+// TAB gehalten: Items und Werte
+const overview = ref(false)
+const inv = computed(() => hud.value?.inv ?? null)
+const fmt = (v, d = 0) => (Math.round(v * 10 ** d) / 10 ** d).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
+const statRows = computed(() => {
+  const s = hud.value?.stats
+  if (!s) return []
+  return [
+    ['SCHADEN', fmt(s.damage)],
+    ['SCHLAGTEMPO', fmt(s.speed, 2)],
+    ['REICHWEITE', `${fmt(s.range, 1)} M`],
+    ['WUCHT', fmt(s.weight, 2)],
+    ['DURCHSCHLAG', fmt(s.cleave)],
+    ['LAUFTEMPO', fmt(s.move, 1)],
+    ['GLÜCK', fmt(s.luck, 1)],
+    ['LEBENSRAUB', fmt(s.lifesteal)],
+  ]
+})
+
 const MOVE = new Set(['ShiftLeft', 'ShiftRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
 function onKeyDown(event) {
@@ -147,9 +200,12 @@ function onKeyDown(event) {
   }
   const mode = hud.value?.mode
   if (/^Digit[1-3]$/.test(event.code)) game?.selectSlot(Number(event.code.slice(5)))
-  else if (event.code === 'KeyQ') game?.cycleWeapon(-1)
-  else if (event.code === 'KeyE') game?.cycleWeapon(1)
-  else if (event.code === 'KeyP') game?.togglePause()
+  else if (event.code === 'KeyE' && !event.repeat) game?.useActive()
+  else if (event.code === 'KeyQ' && !event.repeat) game?.useAmpulle()
+  else if (event.code === 'Tab') {
+    event.preventDefault()
+    overview.value = true
+  } else if (event.code === 'KeyP') game?.togglePause()
   else if (event.code === 'Space') {
     event.preventDefault()
     if (mode === 'play') game?.dash()
@@ -159,12 +215,13 @@ function onKeyDown(event) {
   } else if (event.code === 'KeyF' && !event.repeat) game?.toggleLight()
   else if (event.code === 'KeyR' && mode === 'play' && !event.repeat) game?.reload()
   else if (event.code === 'Enter' || (event.code === 'KeyR' && mode === 'dead')) {
-    if (mode !== 'play' && !armory.value) begin()
+    if (mode !== 'play' && !armory.value && !collection.value) begin()
   }
 }
 
 function onKeyUp(event) {
   if (MOVE.has(event.code)) game?.setKey(event.code, false)
+  if (event.code === 'Tab') overview.value = false
 }
 
 // ESC pausiert, statt den Arcade-Dialog zu schließen
@@ -184,6 +241,7 @@ function onLockChange() {
 }
 
 function onBlur() {
+  overview.value = false
   game?.pause()
 }
 
@@ -192,7 +250,9 @@ onMounted(() => {
     onLoading: (p) => (loading.value = p),
     onHud: (v) => (hud.value = v),
     onGameOver,
+    onDiscover,
     getLoadout: () => equippedMelee(arcade),
+    getUnlocked: () => unlockedItems(crawlerStats()),
     best: { score: readNumber(BEST_KEY), floor: readNumber(BEST_FLOOR_KEY) },
   })
   window.addEventListener('keydown', onKeyCapture, true)
@@ -237,6 +297,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div class="crawler__hurt" :style="hurtStyle" />
       <div v-if="hurtArrow && playing" class="crawler__hurt-dir" :style="hurtArrow"><span /></div>
       <div v-if="hud?.fade" class="crawler__fade" :style="{ opacity: hud.fade }" />
+      <div v-if="playing && inv?.slowWorld" class="crawler__clot" />
     </div>
 
     <!-- Laden -->
@@ -255,6 +316,10 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <template v-else>NOCH {{ hud.need }} KILLS BIS ZUM TOR</template>
         </div>
         <div class="crawler__sub">{{ hud.left }} GEGNER ÜBRIG</div>
+        <!-- gesammelte Items -->
+        <div v-if="inv?.items.length && hud.mode !== 'title'" class="crawler__items">
+          <ItemBadge v-for="(it, i) in inv.items" :key="`${it.id}-${i}`" :icon="it.icon" :name="it.name" :size="20" />
+        </div>
       </div>
 
       <!-- Oben Mitte: Boss -->
@@ -277,11 +342,75 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
       <div v-if="hud.message && hud.mode !== 'title'" class="crawler__message">{{ hud.message }}</div>
 
+      <!-- Item aufgehoben: Name und Kurztext (mehr verrät das Spiel nicht) -->
+      <div v-if="inv?.banner && playing" :key="inv.banner.id" class="crawler__banner" :class="{ big: inv.banner.big }">
+        <div class="crawler__banner-title">{{ inv.banner.title }}</div>
+        <div v-if="inv.banner.text" class="crawler__banner-text">{{ inv.banner.text }}</div>
+      </div>
+      <div v-if="inv?.prompt && playing" class="crawler__prompt">{{ inv.prompt }}</div>
+
       <!-- Unten links: Leben -->
       <div v-if="hud.mode !== 'title'" class="crawler__health" :class="{ 'crawler__health--low': hpRatio < 0.3 }">
-        <div class="crawler__hp-num">{{ hud.hp }}</div>
-        <div class="crawler__hp-bar"><div :style="{ width: `${hpRatio * 100}%` }" /></div>
+        <div v-if="inv" class="crawler__purse">
+          <span class="crawler__teeth">ZÄHNE {{ inv.teeth }}</span>
+          <span class="crawler__keys">SCHLÜSSEL {{ inv.keys }}</span>
+        </div>
+        <div class="crawler__hp-num">{{ hud.hp }}<small v-if="hud.armor"> +{{ hud.armor }}</small></div>
+        <div class="crawler__hp-bar" :style="{ width: `calc(clamp(120px, 20vw, 200px) * ${Math.min(2.2, Math.max(0.3, hud.maxHp / 100))})` }">
+          <div :style="{ width: `${hpRatio * 100}%` }" />
+          <span v-if="hud.armor" class="crawler__armor" :style="{ width: `${Math.min(100, (hud.armor / hud.maxHp) * 100)}%` }" />
+        </div>
         <div class="crawler__dash" :class="{ on: hud.dashReady }">{{ hud.movement }}</div>
+      </div>
+
+      <!-- Unten Mitte: aktives Item (E), Talisman, Ampullen (Q) -->
+      <div v-if="inv && hud.mode !== 'title'" class="crawler__gear">
+        <div class="crawler__gear-slot" :class="{ ready: inv.active && inv.active.charge >= inv.active.max }">
+          <span class="crawler__key">E</span>
+          <ItemBadge v-if="inv.active" :icon="inv.active.icon" :name="inv.active.name" :size="30" />
+          <span v-else class="crawler__gear-empty" />
+          <div v-if="inv.active" class="crawler__charge-pips">
+            <i v-for="n in inv.active.max" :key="n" :class="{ on: n <= inv.active.charge }" />
+          </div>
+        </div>
+        <div class="crawler__gear-slot">
+          <ItemBadge v-if="inv.talisman" :icon="inv.talisman.icon" :name="inv.talisman.name" :size="24" />
+          <span v-else class="crawler__gear-empty crawler__gear-empty--small" />
+        </div>
+        <div class="crawler__gear-slot">
+          <span class="crawler__key">Q</span>
+          <span v-for="(a, i) in inv.ampullen" :key="i" class="crawler__ampulle" :style="{ '--ac': a.color }" :title="a.name ?? '?'" />
+          <span v-if="!inv.ampullen.length" class="crawler__gear-empty crawler__gear-empty--small" />
+        </div>
+      </div>
+
+      <!-- TAB: Übersicht -->
+      <div v-if="overview && inv && playing" class="crawler__overview">
+        <div class="crawler__ov-col">
+          <div class="crawler__ov-title">GEGENSTÄNDE</div>
+          <div v-if="!inv.items.length && !inv.active && !inv.talisman" class="crawler__ov-empty">Noch nichts gefunden.</div>
+          <div v-if="inv.active" class="crawler__ov-item">
+            <ItemBadge :icon="inv.active.icon" :name="inv.active.name" :size="26" />
+            <div><b>{{ inv.active.name }}</b> <em>E</em><span>{{ inv.active.short }}</span></div>
+          </div>
+          <div v-if="inv.talisman" class="crawler__ov-item">
+            <ItemBadge :icon="inv.talisman.icon" :name="inv.talisman.name" :size="26" />
+            <div><b>{{ inv.talisman.name }}</b><span>{{ inv.talisman.short }}</span></div>
+          </div>
+          <div v-for="(it, i) in inv.items" :key="`${it.id}-${i}`" class="crawler__ov-item">
+            <ItemBadge :icon="it.icon" :name="it.name" :size="26" />
+            <div><b>{{ it.name }}</b><span>{{ it.short }}</span></div>
+          </div>
+          <div v-for="s in inv.sets" :key="s" class="crawler__ov-set">WANDLUNG: {{ s }}</div>
+        </div>
+        <div class="crawler__ov-col crawler__ov-col--stats">
+          <div class="crawler__ov-title">WERTE</div>
+          <div v-for="[k, v] in statRows" :key="k" class="crawler__ov-stat"><span>{{ k }}</span><b>{{ v }}</b></div>
+          <div class="crawler__ov-stat"><span>MAX-LEBEN</span><b>{{ hud.maxHp }}</b></div>
+          <div v-for="(a, i) in inv.ampullen" :key="i" class="crawler__ov-stat">
+            <span><i class="crawler__ampulle" :style="{ '--ac': a.color }" /> AMPULLE</span><b>{{ a.name ?? '???' }}</b>
+          </div>
+        </div>
       </div>
 
       <!-- Unten rechts: Waffen -->
@@ -297,6 +426,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
       <!-- Titel -->
       <CrawlerArmory v-if="armory && (hud.mode === 'title' || hud.mode === 'dead')" :tab="armory" @close="armory = null" @equip="onEquip" />
+      <CrawlerCollection v-else-if="collection && (hud.mode === 'title' || hud.mode === 'dead')" :discovered="discovered" @close="collection = false" />
       <div v-else-if="hud.mode === 'title'" class="crawler__screen" @pointerdown.prevent="begin">
         <div class="crawler__logo">
           <span class="crawler__logo-top">OMGO</span>
@@ -310,13 +440,15 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <div><b>HALTEN</b> Wuchtschlag aufladen</div>
           <div><b>SHIFT</b> rennen · <b>STRG / C</b> sliden</div>
           <div><b>LEERTASTE</b> Dash · <b>F</b> Taschenlampe · <b>R</b> nachladen</div>
-          <div><b>1 2 3</b> Nahkampf · Schrotflinte · Nagler</div>
-          <div><b>ESC</b> Pause</div>
+          <div><b>1 2 3 / RAD</b> Nahkampf · Schrotflinte · Nagler</div>
+          <div><b>E</b> aktives Item · <b>Q</b> Ampulle</div>
+          <div><b>TAB</b> Items &amp; Werte · <b>ESC</b> Pause</div>
         </div>
-        <p class="crawler__hint">Munition ist selten – das Verlies gehört dem Nahkampf. Nahkampf-Kills geben Leben.</p>
+        <p class="crawler__hint">Munition ist selten – das Verlies gehört dem Nahkampf. Was die Sockel dir geben, musst du selbst herausfinden.</p>
         <div class="crawler__armory-row" @pointerdown.stop>
           <button class="crawler__menu-btn" @click="armory = 'loadout'">LOADOUT · {{ meleeName.toUpperCase() }}</button>
           <button class="crawler__menu-btn crawler__menu-btn--gold" @click="armory = 'cases'">KISTEN · {{ credits }} CREDITS</button>
+          <button class="crawler__menu-btn" @click="collection = true">SAMMLUNG · {{ discoveredCount }}</button>
         </div>
         <div class="crawler__start">KLICKEN ZUM STARTEN</div>
         <div v-if="hud.best" class="crawler__record">REKORD {{ pad(hud.best) }} · EBENE {{ hud.bestFloor }}</div>
@@ -338,15 +470,18 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <div><span>GLIEDMASSEN AB</span><b>{{ hud.severs }}</b></div>
           <div><span>ENTHAUPTET</span><b>{{ hud.decaps }}</b></div>
           <div><span>ZERFETZT</span><b>{{ hud.explodes }}</b></div>
+          <div><span>GEGENSTÄNDE</span><b>{{ (inv?.items.length ?? 0) + (inv?.active ? 1 : 0) + (inv?.talisman ? 1 : 0) }}</b></div>
           <div><span>ZEIT</span><b>{{ clock(hud.time) }}</b></div>
           <div class="crawler__stats-total"><span>PUNKTE</span><b>{{ hud.score }}</b></div>
         </div>
         <div v-if="hud.result?.newBest" class="crawler__newbest">NEUER REKORD!</div>
         <div v-if="hud.result?.credits" class="crawler__credits">+{{ hud.result.credits }} CREDITS</div>
+        <div v-if="hud.result?.unlocked" class="crawler__unlocked">IM KELLER REGT SICH ETWAS · {{ hud.result.unlocked }} {{ hud.result.unlocked === 1 ? 'NEUES ITEM' : 'NEUE ITEMS' }}</div>
         <div class="crawler__buttons">
           <v-btn class="crawler__btn" variant="flat" color="#c4161c" @click="begin">Nochmal (R)</v-btn>
           <v-btn class="crawler__btn" variant="outlined" color="#ffd84a" @click="armory = 'cases'">Kisten · {{ credits }}</v-btn>
           <v-btn class="crawler__btn" variant="outlined" color="white" @click="armory = 'loadout'">Loadout</v-btn>
+          <v-btn class="crawler__btn" variant="outlined" color="white" @click="collection = true">Sammlung</v-btn>
           <v-btn class="crawler__btn" variant="outlined" color="white" @click="emit('exit')">Arcade</v-btn>
         </div>
       </div>
@@ -393,6 +528,8 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   position: absolute;
   left: 50%;
   top: 50%;
+  /* folgt dem echten Ziel (die Brustkamera hängt beim Umsehen etwas nach) */
+  transform: translate(var(--aim-x, 0px), var(--aim-y, 0px));
   width: 0;
   height: 0;
   pointer-events: none;
@@ -818,6 +955,251 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   font-family: var(--c-font) !important;
   font-size: 9px !important;
   letter-spacing: 0 !important;
+}
+
+/* ---------- Itemsystem ---------- */
+.crawler__banner,
+.crawler__prompt,
+.crawler__gear,
+.crawler__overview {
+  position: absolute;
+  pointer-events: none;
+  text-shadow: 2px 2px 0 #000;
+}
+.crawler__banner {
+  top: 30%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  animation: banner 0.45s steps(5);
+}
+.crawler__banner-title {
+  font-size: clamp(14px, 2.4vw, 26px);
+  color: #fff;
+  letter-spacing: 1px;
+  text-shadow:
+    2px 0 0 #ff1a3a,
+    -2px 0 0 #2ad8ff,
+    3px 3px 0 #000;
+}
+.crawler__banner.big .crawler__banner-title {
+  font-size: clamp(18px, 3.4vw, 38px);
+  color: #ff3a2a;
+}
+.crawler__banner-text {
+  margin-top: 10px;
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: clamp(13px, 1.5vw, 18px);
+  color: #e8d0d0;
+}
+.crawler__prompt {
+  top: calc(50% + 46px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  color: #f0e0c0;
+  white-space: nowrap;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.crawler__items {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: min(40vw, 280px);
+}
+.crawler__purse {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 8px;
+}
+.crawler__teeth {
+  color: #f0e8d8;
+}
+.crawler__keys {
+  color: var(--c-gold);
+}
+.crawler__hp-num small {
+  font-size: 12px;
+  color: #8ac8ff;
+}
+.crawler__hp-bar {
+  position: relative;
+  max-width: 44vw;
+}
+.crawler__armor {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(#bfe4ff, #3a7acc);
+  opacity: 0.85;
+}
+.crawler__gear {
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.crawler__gear-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  min-height: 44px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.45);
+}
+.crawler__gear-slot.ready {
+  border-color: #ff3a2a;
+  box-shadow: 0 0 12px rgba(255, 40, 30, 0.6);
+}
+.crawler__key {
+  position: absolute;
+  top: -9px;
+  left: -6px;
+  font-size: 8px;
+  padding: 2px 4px;
+  background: #000;
+  color: var(--c-gold);
+  border: 1px solid var(--c-gold);
+}
+.crawler__gear-empty {
+  width: 30px;
+  height: 30px;
+  border: 2px dashed rgba(255, 255, 255, 0.15);
+}
+.crawler__gear-empty--small {
+  width: 22px;
+  height: 22px;
+}
+.crawler__charge-pips {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+}
+.crawler__charge-pips i {
+  width: 6px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.15);
+}
+.crawler__charge-pips i.on {
+  background: #ff2a2a;
+  box-shadow: 0 0 4px #ff2a2a;
+}
+.crawler__ampulle {
+  display: inline-block;
+  width: 10px;
+  height: 22px;
+  border-radius: 5px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  background: var(--ac);
+  box-shadow: 0 0 6px var(--ac);
+  vertical-align: middle;
+}
+.crawler__overview {
+  z-index: 4;
+  inset: 9% 8% 16%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(200px, 1fr);
+  gap: 22px;
+  padding: 18px 22px;
+  background: rgba(8, 2, 4, 0.86);
+  border: 2px solid #5a2a2e;
+  overflow: hidden;
+}
+.crawler__ov-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  align-content: start;
+  gap: 8px 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+.crawler__ov-col--stats {
+  grid-template-columns: 1fr;
+}
+.crawler__ov-title,
+.crawler__ov-empty,
+.crawler__ov-set {
+  grid-column: 1 / -1;
+}
+.crawler__ov-title {
+  font-size: 10px;
+  color: var(--c-gold);
+  margin-bottom: 4px;
+}
+.crawler__ov-empty {
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: 13px;
+  color: #a08888;
+}
+.crawler__ov-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.crawler__ov-item b {
+  font-weight: normal;
+  font-size: 8px;
+  color: #fff;
+}
+.crawler__ov-item em {
+  font-style: normal;
+  font-size: 7px;
+  color: var(--c-gold);
+}
+.crawler__ov-item span {
+  display: block;
+  margin-top: 4px;
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: 12px;
+  color: #ff9a8a;
+  text-shadow: none;
+}
+.crawler__ov-set {
+  margin-top: 6px;
+  font-size: 8px;
+  color: #ff3a2a;
+}
+.crawler__ov-stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 8px;
+  color: #c8b8b8;
+}
+.crawler__ov-stat b {
+  font-weight: normal;
+  color: #fff;
+}
+.crawler__clot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(90, 0, 40, 0.35) 100%);
+  mix-blend-mode: multiply;
+}
+.crawler__unlocked {
+  font-size: 9px;
+  color: #ff8a3a;
+  animation: blink 0.9s steps(2) infinite;
+}
+@keyframes banner {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.5);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
 }
 
 @keyframes blink {

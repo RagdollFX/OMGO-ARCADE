@@ -9,6 +9,7 @@
 // Start:   npm run arena              (Vite im LAN + dieser Server)
 //          npm run arena:server       (nur dieser Server)
 // Optionen: --port 3101  --host 0.0.0.0  --static dist   (liefert zusätzlich die gebaute App aus)
+//           --thumbs <ordner>  Creative-Thumbnails für OMGO MEMORY unter /thumbs/ (Standard: thumbs-public/)
 //           --db data/arcade.db   (SQLite-Datei der Arcade-Accounts, siehe server/accounts.mjs)
 //
 // Später auf einen zentralen Server umziehen: dieselbe Datei dort starten (ggf. mit --static dist hinter
@@ -89,6 +90,7 @@ export function createArenaServer({
   port = NET.defaultPort,
   host = '0.0.0.0',
   staticDir = null,
+  thumbsDir = null,
   log = console.log,
   db = undefined,
   requireAccount = true,
@@ -110,6 +112,8 @@ export function createArenaServer({
       res.end(JSON.stringify({ ok: true, lobbies: lobbies.size, clients: clients.size, racing: racing.stats(), social: social.stats(), lan: lanAddresses(), port }))
       return
     }
+    // OMGO MEMORY: Creative-Thumbnails nur von hier (nie in einem Build), mit CORS für GitHub Pages
+    if (url.pathname.startsWith('/thumbs/')) return serveThumb(thumbsDir, url.pathname.slice('/thumbs'.length), res)
     if (staticDir) return serveStatic(staticDir, url.pathname, res)
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' })
     res.end('OMGO Arena-Server läuft. WebSocket-Pfade: ' + NET.path + ' (Warfare), ' + racing.path + ' (Racing)')
@@ -632,6 +636,37 @@ function serveStatic(root, pathname, res) {
   })
 }
 
+// Thumbnails für OMGO MEMORY: nur Dateien aus thumbsDir, kein Fallback auf index.html (dann nimmt Memory Platzhalter)
+function serveThumb(root, pathname, res) {
+  const cors = { 'access-control-allow-origin': '*' }
+  let file = null
+  if (root) {
+    const base = path.resolve(root)
+    try {
+      file = path.resolve(base, '.' + decodeURIComponent(pathname))
+    } catch {
+      file = null
+    }
+    if (file && (!file.startsWith(base + path.sep) || !/\.(webp|json)$/.test(file))) file = null
+  }
+  if (!file) {
+    res.writeHead(404, cors)
+    return res.end()
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404, cors)
+      return res.end()
+    }
+    res.writeHead(200, {
+      ...cors,
+      'content-type': MIME[path.extname(file)],
+      'cache-control': file.endsWith('.json') ? 'no-cache' : 'public, max-age=86400',
+    })
+    res.end(data)
+  })
+}
+
 // ---------- Direkter Start: node server/warfare-server.mjs ----------
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = (name, d) => {
@@ -642,9 +677,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const host = arg('host', '0.0.0.0')
   const staticDir = arg('static', null)
   const db = arg('db', undefined)
-  createArenaServer({ port, host, staticDir, db })
+  // Memory-Thumbnails: Standard ist die freigegebene Auswahl thumbs-public/ (liegt nur lokal, nicht im Repository)
+  const defaultThumbs = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'thumbs-public')
+  const thumbsDir = arg('thumbs', fs.existsSync(defaultThumbs) ? defaultThumbs : null)
+  createArenaServer({ port, host, staticDir, thumbsDir, db })
     .then((s) => {
       console.log(`\n  OMGO WARFARE Server läuft auf Port ${s.port}`)
+      console.log(thumbsDir ? `  Memory-Thumbnails: ${thumbsDir}` : '  Memory-Thumbnails: keine (Memory nutzt Platzhalter)')
       for (const ip of lanAddresses()) console.log(`  LAN: ws://${ip}:${s.port}${NET.path}${staticDir ? `   App: http://${ip}:${s.port}/` : ''}`)
       console.log('')
     })

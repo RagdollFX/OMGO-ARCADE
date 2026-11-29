@@ -4,10 +4,10 @@
 import { SAVE_VERSION, TIME, TOOL_LEVELS, INVENTORY } from './config.js'
 import { CROPS } from './crops.js'
 import { ITEMS } from './items.js'
-import { OBJECTS } from './objects.js'
+import { OBJECTS, TREE_DAYS } from './objects.js'
 import { ANIMALS } from './animals.js'
 import { RECIPES, MAX_BATCH } from './processing.js'
-import { REGION_BY_ID, W, H } from './world.js'
+import { REGION_BY_ID, regionAt, W, H } from './world.js'
 import { createFarmState, DEFAULT_SETTINGS } from './farm.js'
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -106,6 +106,7 @@ export function loadSave(raw) {
 
   // Objekte
   const fixedObjects = fresh.objects.filter((o) => OBJECTS[o.type].fixed)
+  const edgeObjects = fresh.objects.filter((o) => !regionAt(o.i, o.j))
   if (Array.isArray(data.objects)) {
     const seen = new Set()
     s.objects = data.objects
@@ -125,6 +126,9 @@ export function loadSave(raw) {
         v: int(o.v, 0, 0, Math.max(0, (OBJECTS[o.type].variants ?? 1) - 1)),
         rot: int(o.rot, 0, 0, 3),
         hp: int(o.hp, OBJECTS[o.type].hp ?? 0, 0),
+        ...(OBJECTS[o.type].kind === 'tree' && Number.isFinite(o.g) && o.g < TREE_DAYS
+          ? { g: int(o.g, 0, 0, TREE_DAYS - 1) }
+          : {}),
         ...(OBJECTS[o.type].kind === 'machine' ? { job: sanitizeJob(o.type, o.job) } : {}),
       }))
   }
@@ -139,6 +143,22 @@ export function loadSave(raw) {
     )
     s.objects.push({ ...fixed, uid: ++maxUid })
   }
+
+  // Ältere Stände: Waldrand-Bäume/-Büsche/-Steine waren nur Kulisse – jetzt als abbaubare Objekte ergänzen
+  if (!data.edgeObjects) {
+    // frische uids oberhalb aller bisher vergebenen (Objekte und Tiere teilen sich den Zähler)
+    for (const a of Array.isArray(data.animals) ? data.animals : [])
+      if (Number.isFinite(a?.id)) maxUid = Math.max(maxUid, a.id)
+    maxUid = Math.max(maxUid, int(data.nextUid, 1) - 1)
+    const taken = new Set()
+    for (const o of s.objects) {
+      const [w, d] = OBJECTS[o.type].size
+      for (let i = o.i; i < o.i + w; i++) for (let j = o.j; j < o.j + d; j++) taken.add(j * W + i)
+    }
+    for (const o of edgeObjects)
+      if (!taken.has(o.j * W + o.i)) s.objects.push({ ...o, uid: ++maxUid })
+  }
+  s.edgeObjects = true
 
   s.regions = {}
   if (isObj(data.regions))

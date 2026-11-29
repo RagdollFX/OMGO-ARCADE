@@ -186,6 +186,69 @@ export function createAudio() {
       tone({ freq: 200, endFreq: 30, duration: 1.4, volume: 0.5, type: 'sawtooth' })
       burst({ duration: 0.8, volume: 0.5, freq: 600, endFreq: 60 })
     },
+    // ---------- Itemsystem ----------
+    /** Item aufgehoben: düsterer Akkord, der aufsteigt */
+    item(quality = 1) {
+      const base = 110 + quality * 18
+      for (const [i, m] of [1, 1.2, 1.5, 2].entries()) tone({ freq: base * m, endFreq: base * m * 1.01, duration: 0.9 - i * 0.1, volume: 0.13, type: 'sawtooth', delay: i * 0.07 })
+      tone({ freq: base * 4, endFreq: base * 4, duration: 0.6, volume: 0.06, type: 'sine', delay: 0.3 })
+      burst({ duration: 0.9, volume: 0.18, type: 'bandpass', freq: 400, endFreq: 2400, q: 1.2 })
+    },
+    /** Zahn: hohles Klackern */
+    tooth() {
+      burst({ duration: 0.04, volume: 0.3, type: 'bandpass', freq: 3200, q: 8 })
+      burst({ duration: 0.04, volume: 0.22, type: 'bandpass', freq: 2600, q: 8, delay: 0.06 })
+    },
+    key() {
+      tone({ freq: 1500, endFreq: 1500, duration: 0.08, volume: 0.1, type: 'triangle' })
+      tone({ freq: 2000, endFreq: 2000, duration: 0.12, volume: 0.08, type: 'triangle', delay: 0.07 })
+    },
+    /** Gitter/Tor rasselt */
+    gate(open = true) {
+      for (let i = 0; i < 6; i++) burst({ duration: 0.05, volume: 0.25, type: 'bandpass', freq: 1200 + Math.random() * 900, q: 9, delay: i * 0.05 })
+      tone({ freq: open ? 90 : 140, endFreq: open ? 150 : 60, duration: 0.5, volume: 0.25, type: 'sawtooth' })
+    },
+    /** Mauer bricht */
+    crumble() {
+      burst({ duration: 0.9, volume: 0.8, freq: 500, endFreq: 50, q: 1 })
+      for (let i = 0; i < 7; i++) burst({ duration: 0.08, volume: 0.3, type: 'bandpass', freq: 500 + Math.random() * 800, q: 5, delay: 0.05 + i * 0.08 })
+      tone({ freq: 60, endFreq: 30, duration: 0.7, volume: 0.6, type: 'triangle' })
+    },
+    zap() {
+      burst({ duration: 0.18, volume: 0.45, type: 'highpass', freq: 2500 })
+      tone({ freq: 1800, endFreq: 200, duration: 0.15, volume: 0.15, type: 'square' })
+    },
+    drink() {
+      for (let i = 0; i < 3; i++) tone({ freq: 260 + i * 30, endFreq: 180, duration: 0.09, volume: 0.15, type: 'sine', delay: i * 0.12 })
+    },
+    buy() {
+      tone({ freq: 700, endFreq: 700, duration: 0.07, volume: 0.12, type: 'square' })
+      tone({ freq: 1050, endFreq: 1050, duration: 0.12, volume: 0.12, type: 'square', delay: 0.07 })
+    },
+    deny() {
+      tone({ freq: 160, endFreq: 130, duration: 0.18, volume: 0.2, type: 'square' })
+    },
+    /** aktives Item ausgelöst */
+    active() {
+      tone({ freq: 90, endFreq: 380, duration: 0.35, volume: 0.3, type: 'sawtooth' })
+      burst({ duration: 0.4, volume: 0.3, type: 'bandpass', freq: 300, endFreq: 1800, q: 2 })
+    },
+    /** Ladung des aktiven Items voll */
+    charged() {
+      tone({ freq: 660, endFreq: 660, duration: 0.08, volume: 0.1, type: 'triangle' })
+      tone({ freq: 990, endFreq: 990, duration: 0.14, volume: 0.1, type: 'triangle', delay: 0.08 })
+    },
+    /** Wandlung: tiefes Grollen und ein Schrei */
+    transform() {
+      tone({ freq: 45, endFreq: 30, duration: 1.6, volume: 0.6, type: 'sawtooth' })
+      tone({ freq: 220, endFreq: 660, duration: 1.2, volume: 0.15, type: 'sawtooth', delay: 0.2 })
+      burst({ duration: 1.5, volume: 0.35, freq: 300, endFreq: 3000, q: 1 })
+    },
+    /** Bell (Kreischglocke) */
+    bell() {
+      for (const m of [1, 2.76, 5.4]) tone({ freq: 420 * m, endFreq: 410 * m, duration: 1.4 / m, volume: 0.2 / m, type: 'sine' })
+      burst({ duration: 0.6, volume: 0.3, type: 'highpass', freq: 3000 })
+    },
     dispose() {
       ctx?.close().catch(() => {})
       ctx = null

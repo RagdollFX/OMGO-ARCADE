@@ -5,7 +5,7 @@
 // Modus "artifact" (siehe vite.config.js und core/hosting.js):
 //   - Start direkt als Gast (Fortschritt im localStorage), kein Login – ein Artifact darf keine fremden Server erreichen
 //   - Multiplayer, Freunde/Chat und YouTube-Suche funktionieren daher nicht
-//   - öffentliche Version: nur freigegebene Menü-Songs und die Thumbnail-Auswahl aus thumbs-public/
+//   - öffentliche Version: nur freigegebene Menü-Songs, keine Memory-Thumbnails (ohne Server: Platzhalter)
 // Relative Pfade (base './'), und index.html ohne <html>/<head>/<body> – das Artifact ergänzt das Gerüst selbst.
 import fs from 'node:fs'
 import path from 'node:path'

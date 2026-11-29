@@ -50,7 +50,7 @@ import {
 } from '../shared/farm.js'
 import { feedAnimal, petAnimal, collectProduct, ANIMALS } from '../shared/animals.js'
 import { trackProgress } from '../shared/goals.js'
-import { tileIndex, isWaterAt, HOUSE_DOOR, pondDist } from '../shared/world.js'
+import { tileIndex, isWaterAt, HOUSE_DOOR, pondDist, regionAt } from '../shared/world.js'
 
 const CAM_DIR = new THREE.Vector3(
   Math.SQRT1_2 * Math.cos(0.58),
@@ -344,6 +344,9 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
     audio.play('ui')
   }
 
+  // Waldrand (außerhalb der Grundstücke) ist nicht begehbar – dort etwas weiter reichen
+  const edgeBonus = (t) => (t.kind === 'tile' && !regionAt(t.i, t.j) ? 0.6 : 0)
+
   function distToTile(i, j, w = 1, d = 1) {
     const p = player.me
     const dx = Math.max(i - p.x, 0, p.x - (i + w))
@@ -422,7 +425,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
     }
     hover.action = action
     const foot = target.foot ?? [target.i, target.j, 1, 1]
-    hover.reach = distToTile(...foot) <= PLAYER.reach + (foot[2] > 1 ? 0.6 : 0)
+    hover.reach = distToTile(...foot) <= PLAYER.reach + (foot[2] > 1 ? 0.6 : 0) + edgeBonus(target)
   }
 
   function updateCursor(time) {
@@ -525,7 +528,11 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
       const z = t.foot ? t.foot[1] + t.foot[3] : t.kind === 'animal' ? t.z : t.j + 0.5
       player.walkTo(
         { x, z },
-        t.kind === 'animal' ? 0.9 : t.foot && t.foot[2] > 1 ? 0.7 : PLAYER.reach - 0.25,
+        t.kind === 'animal'
+          ? 0.9
+          : t.foot && t.foot[2] > 1
+            ? 0.7
+            : PLAYER.reach - 0.25 + edgeBonus(t),
         () => {
           // erneut prüfen – die Welt kann sich verändert haben
           if (t.kind === 'animal') return doAnimal(animalAction(t.animal, selectedItem()), t.animal)
@@ -554,7 +561,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
           audio.play('refill')
           onEvent('toast', { text: 'Gießkanne aufgefüllt', kind: 'info' })
         }
-        if (a.kind === 'plant' && res.ok) {
+        if ((a.kind === 'plant' || a.kind === 'plant-tree') && res.ok) {
           particles.emit(
             'dirt',
             { x: t.i + 0.5, y: 0.1, z: t.j + 0.5 },
@@ -777,7 +784,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
           audio.play('mine')
           break
         case 'fell':
-          world.poof(e.objType, e.i, e.j, rtVariant(e), OBJECTS[e.objType].kind)
+          world.poof(e.objType, e.i, e.j, rtVariant(e), OBJECTS[e.objType].kind, e.g)
           particles.emit('wood', { x: e.i + 0.5, y: 0.3, z: e.j + 0.5 }, { n: 10 })
           audio.play(e.tree ? 'fell' : 'chop')
           break

@@ -9,6 +9,7 @@
 // exakt auf die Kartenfläche gelegt, Rückseite ausgeblendet – es dreht sich also mit der Karte).
 import '../../core/fonts.js'
 import * as THREE from 'three'
+import { thumbsBase } from '../../core/hosting.js'
 import { CSS3DObject } from 'three/examples/jsm/renderers/CSS3DRenderer.js'
 
 export const CARD = { w: 1.0, d: 1.4, t: 0.028, r: 0.075, gap: 0.17 }
@@ -454,11 +455,104 @@ function usable(c) {
   return ratio >= MIN_RATIO && ratio <= MAX_RATIO
 }
 
+// ---------- Platzhalter (Server aus oder ohne Thumbnails) ----------
+// Erfundene "Creatives" mit eigenem Motiv: Farbe, Form und Nummer, je Paar eindeutig.
+const PLACEHOLDER_COUNT = 48
+const PLACEHOLDER_SIZES = [
+  [300, 250],
+  [300, 600],
+  [320, 480],
+  [336, 280],
+  [800, 600],
+  [970, 500],
+]
+const PLACEHOLDER_SHAPES = ['circle', 'triangle', 'square', 'diamond', 'star', 'hexagon', 'ring', 'cross']
+
+function placeholderList() {
+  return Array.from({ length: PLACEHOLDER_COUNT }, (_, i) => {
+    const [width, height] = PLACEHOLDER_SIZES[i % PLACEHOLDER_SIZES.length]
+    return { id: `placeholder-${i}`, url: null, client: '', campaignsText: `placeholder-${i}`, placeholder: i, layout: { width, height } }
+  })
+}
+
+function shapePath(g, shape, cx, cy, r) {
+  g.beginPath()
+  const poly = (n, rot = -Math.PI / 2, inner = null) => {
+    const pts = inner ? n * 2 : n
+    for (let k = 0; k < pts; k++) {
+      const a = rot + (k * Math.PI * 2) / pts
+      const rr = inner && k % 2 ? r * inner : r
+      g[k ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rr, cy + Math.sin(a) * rr)
+    }
+    g.closePath()
+  }
+  if (shape === 'circle') g.arc(cx, cy, r, 0, Math.PI * 2)
+  else if (shape === 'ring') {
+    g.arc(cx, cy, r, 0, Math.PI * 2)
+    g.arc(cx, cy, r * 0.55, 0, Math.PI * 2, true)
+  } else if (shape === 'triangle') poly(3)
+  else if (shape === 'square') poly(4, Math.PI / 4)
+  else if (shape === 'diamond') poly(4)
+  else if (shape === 'hexagon') poly(6)
+  else if (shape === 'star') poly(5, -Math.PI / 2, 0.45)
+  else {
+    const t = r * 0.36
+    g.rect(cx - t, cy - r, t * 2, r * 2)
+    g.rect(cx - r, cy - t, r * 2, t * 2)
+  }
+}
+
+function placeholderImage(creative) {
+  const i = creative.placeholder
+  const { width, height } = creative.layout
+  const scale = 360 / Math.max(width, height)
+  const w = Math.round(width * scale)
+  const h = Math.round(height * scale)
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d')
+  const hue = (i * 137.508) % 360 // goldener Winkel: benachbarte Nummern haben deutlich andere Farben
+  const bg = g.createLinearGradient(0, 0, w, h)
+  bg.addColorStop(0, `hsl(${hue} 70% 32%)`)
+  bg.addColorStop(1, `hsl(${(hue + 40) % 360} 75% 18%)`)
+  g.fillStyle = bg
+  g.fillRect(0, 0, w, h)
+  // feine Diagonalstreifen
+  g.strokeStyle = 'rgba(255,255,255,0.06)'
+  g.lineWidth = 6
+  for (let x = -h; x < w; x += 22) {
+    g.beginPath()
+    g.moveTo(x, h)
+    g.lineTo(x + h, 0)
+    g.stroke()
+  }
+  const r = Math.min(w, h) * 0.28
+  const cx = w / 2
+  const cy = h / 2 - Math.min(w, h) * 0.06
+  shapePath(g, PLACEHOLDER_SHAPES[i % PLACEHOLDER_SHAPES.length], cx, cy, r)
+  g.fillStyle = `hsl(${(hue + 180) % 360} 90% 65%)`
+  g.shadowColor = 'rgba(0,0,0,0.45)'
+  g.shadowBlur = 12
+  g.fill('evenodd')
+  g.shadowBlur = 0
+  g.fillStyle = '#fff'
+  g.font = `${Math.round(Math.min(w, h) * 0.11)}px "Press Start 2P", monospace`
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillText(String(i + 1).padStart(2, '0'), cx, Math.min(h - Math.min(w, h) * 0.1, cy + r + Math.min(w, h) * 0.14))
+  return c
+}
+
 async function loadThumb(creative) {
-  for (const src of [`${import.meta.env.BASE_URL}thumbs/m/${creative.id}.webp`, `${import.meta.env.BASE_URL}thumbs/${creative.id}.webp`]) {
+  if (creative.placeholder !== undefined) return placeholderImage(creative)
+  const base = thumbsBase()
+  if (!base) return null
+  for (const src of [`${base}m/${creative.id}.webp`, `${base}${creative.id}.webp`]) {
     try {
       const img = new Image()
       img.decoding = 'async'
+      img.crossOrigin = 'anonymous' // Bild vom Arena-Server landet in einer WebGL-Textur
       img.src = src
       await img.decode()
       const ratio = creative.layout.width / creative.layout.height
@@ -472,11 +566,13 @@ async function loadThumb(creative) {
   return null
 }
 
-// Ohne API: Liste der vorhandenen Thumbnails (scripts/thumbs-index.mjs). Gespielt wird dann nur
-// mit den Vorschaubildern, ohne iframes.
+// Ohne API: Liste der vorhandenen Thumbnails (scripts/thumbs-index.mjs), vom Arena-Server. Gespielt wird dann
+// nur mit den Vorschaubildern, ohne iframes. Server aus oder ohne Thumbnails: leere Liste → Platzhalter.
 async function thumbIndex() {
+  const base = thumbsBase()
+  if (!base) return []
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}thumbs/index.json`)
+    const res = await fetch(`${base}index.json`, { signal: AbortSignal.timeout?.(5000) })
     if (!res.ok) return []
     const list = await res.json()
     return list.map((t) => ({
@@ -502,6 +598,7 @@ export async function createDeck(creatives, { getCreatives = null, isLive = () =
   let source = (creatives ?? []).filter(usable)
   let offline = !source.length
   if (offline) source = (await thumbIndex()).filter(usable)
+  if (!source.length) source = placeholderList() // kein Server erreichbar
 
   let pool = shuffle(source)
   let cursor = 0
@@ -545,6 +642,11 @@ export async function createDeck(creatives, { getCreatives = null, isLive = () =
       for (const r of results) {
         if (r.image && picked.length < count) picked.push(r)
       }
+    }
+    // Server währenddessen weg (Bilder laden nicht mehr): mit Platzhaltern auffüllen
+    if (picked.length < count) {
+      const spare = shuffle(placeholderList()).filter((c) => !usedKeys.has(keyOf(c)) && !roundKeys.has(keyOf(c)))
+      for (const c of spare.slice(0, count - picked.length)) picked.push({ creative: c, image: placeholderImage(c), live: false })
     }
     if (picked.length < count) throw new Error('Nicht genug Creatives mit Vorschaubild gefunden')
     picked.forEach((p) => usedKeys.add(keyOf(p.creative)))

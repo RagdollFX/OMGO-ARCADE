@@ -16,7 +16,7 @@ import {
 } from './config.js'
 import { CROPS, isRipe } from './crops.js'
 import { ITEMS } from './items.js'
-import { OBJECTS } from './objects.js'
+import { OBJECTS, TREE_DAYS, isYoungTree, treeHp, youngTreeDrops } from './objects.js'
 import {
   createWorld,
   tileIndex,
@@ -24,6 +24,7 @@ import {
   isUnlocked,
   isWaterTile,
   isShoreTile,
+  islandInside,
   regionAt,
   W,
   H,
@@ -85,6 +86,7 @@ export function createFarmState(seed = (Date.now() % 2147483647) | 0) {
     },
     goals: { done: [], daily: null },
     unlocks: {},
+    edgeObjects: true, // Waldrand liegt als echte Objekte im Spielstand
   }
   for (const [id, n] of START.items) addItem(state.inventory, id, n)
   state.goals.daily = newDailyTasks(state, createRng(seed + 1))
@@ -132,6 +134,15 @@ function addObject(state, rt, type, i, j, v = 0, rot = 0) {
 
 /** Bodenobjekte, die beim Hacken/Bauen einfach verschwinden */
 const clearable = (o) => o && ['weed', 'flower'].includes(OBJECTS[o.type].kind)
+
+/** Darf hier ein Setzling hin? Auch auf freie Felder des Waldrands (außerhalb der Grundstücke). */
+export function canPlantTree(state, rt, i, j) {
+  if (!inBounds(i, j) || isShoreTile(i, j) || isWaterTile(i, j) || soilAt(state, i, j)) return false
+  const region = regionAt(i, j)
+  if (region ? !isUnlocked(state, i, j) : !islandInside(i + 0.5, j + 0.5)) return false
+  const o = objectAt(rt, i, j)
+  return !o || clearable(o)
+}
 
 // ---------- Zeit & Wetter ----------
 
@@ -200,6 +211,13 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
   for (const s of Object.values(state.soil)) s.w = 0
   animalsNewDay(state)
   machinesNewDay(state)
+  // Junge Bäume wachsen jede Nacht eine Stufe
+  for (const o of state.objects) {
+    if (!isYoungTree(o)) continue
+    o.g += 1
+    if (o.g >= TREE_DAYS) delete o.g
+    o.hp = treeHp(OBJECTS[o.type], o.g)
+  }
 
   state.day += 1
   state.stats.days = state.day
@@ -208,7 +226,9 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
   if (weatherAt(state) === 'rain') rainWaterAll(state)
 
   // Über Nacht wächst im Hof etwas Unkraut nach / Steinchen tauchen auf
-  const debris = state.objects.filter((o) => ['weed', 'rock'].includes(OBJECTS[o.type].kind)).length
+  const debris = state.objects.filter(
+    (o) => ['weed', 'rock'].includes(OBJECTS[o.type].kind) && regionAt(o.i, o.j),
+  ).length
   const n = Math.min(DEBRIS.max - debris, rng.int(DEBRIS.perDay[0], DEBRIS.perDay[1]))
   for (let t = 0, placed = 0; t < 60 && placed < n; t++) {
     const i = rng.int(2, W - 3)
@@ -299,6 +319,13 @@ export function resolveAction(state, rt, { item, i, j, facing }) {
     return { kind: 'none', label: '' }
   }
   if (tool === 'axe') {
+    if (isYoungTree(obj))
+      return {
+        kind: 'chop',
+        uid: obj.uid,
+        label: `Junge ${def.name} fällen (Tag ${obj.g}/${TREE_DAYS} – ${obj.g ? 'weniger Holz' : 'kein Holz'})`,
+        anim: 'chop',
+      }
     if (def && def.tool === 'axe')
       return { kind: 'chop', uid: obj.uid, label: `${def.name} fällen`, anim: 'chop' }
     return { kind: 'none', label: '' }
@@ -323,6 +350,15 @@ export function resolveAction(state, rt, { item, i, j, facing }) {
       }
     return { kind: 'none', label: soil?.crop ? 'Hier wächst schon etwas' : 'Erst ein Beet hacken' }
   }
+  if (it?.cat === 'sapling') {
+    const ok = canPlantTree(state, rt, i, j)
+    return {
+      kind: ok ? 'plant-tree' : 'none',
+      tree: it.tree,
+      label: ok ? `${it.name} pflanzen` : soil ? 'Nicht auf Beeten' : 'Hier ist kein Platz',
+      anim: 'plant',
+    }
+  }
   if (it?.object) {
     const ok = canPlace(state, rt, it.object, i, j)
     return {
@@ -334,6 +370,8 @@ export function resolveAction(state, rt, { item, i, j, facing }) {
   }
   if (def?.kind === 'weed')
     return { kind: 'clear', uid: obj.uid, label: 'Unkraut jäten', anim: 'harvest' }
+  if (isYoungTree(obj))
+    return { kind: 'none', label: `Junge ${def.name} – wächst noch (Tag ${obj.g}/${TREE_DAYS})` }
   return { kind: 'none', label: '' }
 }
 
@@ -509,6 +547,21 @@ export function performAction(state, rt, action, ctx) {
       trackProgress(state, 'plant', 1, events)
       return { ok: true, events }
     }
+    case 'plant-tree': {
+      const slot = state.inventory.slots[ctx.slot]
+      const it = slot ? ITEMS[slot.id] : null
+      if (it?.cat !== 'sapling' || it.tree !== action.tree || !canPlantTree(state, rt, i, j))
+        return fail('Hier ist kein Platz.')
+      const old = objectAt(rt, i, j)
+      if (old) removeObject(state, rt, old)
+      removeItem(state.inventory, slot.id, 1, ctx.slot)
+      const o = addObject(state, rt, it.tree, i, j, Math.floor(rng() * 6))
+      o.g = 0
+      o.hp = treeHp(OBJECTS[it.tree], 0)
+      state.stats.treesPlanted = (state.stats.treesPlanted ?? 0) + 1
+      events.push({ type: 'plant', tree: it.tree, ...at }, { type: 'world' })
+      return { ok: true, events }
+    }
     case 'untill': {
       const k = tileIndex(i, j)
       if (!state.soil[k] || state.soil[k].crop) return fail()
@@ -522,15 +575,16 @@ export function performAction(state, rt, action, ctx) {
       if (!o) return fail()
       const def = OBJECTS[o.type]
       const power = TOOL_LEVELS[def.tool][state.tools[def.tool] - 1].power
-      o.hp = (o.hp || def.hp) - power
-      const pos = { i: o.i, j: o.j, uid: o.uid, objType: o.type, v: o.v }
+      const young = isYoungTree(o)
+      o.hp = (o.hp || treeHp(def, o.g)) - power
+      const pos = { i: o.i, j: o.j, uid: o.uid, objType: o.type, v: o.v, g: o.g }
       if (o.hp > 0) {
         events.push({ type: action.kind === 'chop' ? 'hit-wood' : 'hit-stone', ...pos })
         return { ok: true, events }
       }
-      grant(state, def.drops, rng, events, at)
+      grant(state, young ? youngTreeDrops(def, o.g) : def.drops, rng, events, at)
       removeObject(state, rt, o)
-      if (def.becomes) addObject(state, rt, def.becomes, o.i, o.j, o.v)
+      if (def.becomes && !young) addObject(state, rt, def.becomes, o.i, o.j, o.v)
       if (def.kind === 'tree') state.stats.felled += 1
       if (def.kind === 'rock') state.stats.mined += 1
       events.push(

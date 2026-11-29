@@ -526,3 +526,34 @@ export function cloud(v = 0) {
     )
   return m
 }
+
+/** Setzling (frisch gepflanzter Baum): Erdhügel, dünnes Stämmchen, ein paar Blätter in Baumfarbe */
+const SAPLING_LEAVES = {
+  oak: P.leafOak,
+  apple: P.leafApple,
+  birch: P.leafBirch,
+  cherry: P.leafCherry,
+  pine: P.leafPine,
+}
+export function sapling(kind = 'oak') {
+  const seed = 2100 + [...kind].reduce((s, ch) => s + ch.charCodeAt(0), 0)
+  const m = new VoxelModel(24, 30, 24, { origin: [12, 0, 12] })
+  const dirt = P.dirt.map((c) => m.pal(c))
+  m.ellipsoid(12, 0, 12, 6.5, 2.6, 6.5, (x, y, z) => dirt[(hash3(x, y, z, seed) * dirt.length) | 0])
+  const stem =
+    kind === 'birch'
+      ? (x, y) => m.pal(y % 4 === 0 ? P.woodDark[0] : P.birch[0])
+      : barkPainter(m, kind === 'cherry' ? P.barkCherry : P.bark, seed)
+  m.capsule([12, 1, 12], [12.6, 15, 12.4], 1.3, 0.9, stem)
+  const paint = leafPainter(m, SAPLING_LEAVES[kind] ?? P.leafOak, seed, { light: 0.1 })
+  m.swayBase = 6
+  if (kind === 'pine') {
+    for (let k = 0; k < 3; k++)
+      m.cylinder(12.6, 12.4, 8 + k * 5, 13 + k * 5, 6 - k * 1.8, paint, 1.2)
+  } else {
+    m.blob(12.6, 18, 12.4, 6, 5, 6, { seed, amp: 0.2, freq: 0.25, clump: 0.1 }, paint)
+    m.blob(9, 14, 13, 3.4, 2.6, 3.4, { seed: seed + 1, amp: 0.2, freq: 0.3, clump: 0.1 }, paint)
+    m.blob(16, 12, 11, 3, 2.4, 3, { seed: seed + 2, amp: 0.2, freq: 0.3, clump: 0.1 }, paint)
+  }
+  return m
+}

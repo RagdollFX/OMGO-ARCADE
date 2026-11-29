@@ -13,18 +13,21 @@ import { createSoftPieces } from './softpieces.js'
 import { createBlood } from './blood.js'
 import { createCloth, disposeClothMaterials } from './cloth.js'
 import { createLife, disposeCritterAssets } from './life.js'
-import { createPost } from './post.js'
+import { createPost, LENS, RENDER_FOV } from './post.js'
 import { createViewmodel, MELEE_SWEEP, strikeCurve } from './viewmodel.js'
 import { createAudio } from './audio.js'
 import { cloneModel } from './voxels.js'
 import { rat } from './models/world.js'
+import { computeStats, unlockedItems } from './items.js'
+import { createItemSystem } from './itemsys.js'
 
 const MAX_CORPSES = 26
+const CRATE_TYPES = new Set(['health', 'shells', 'nails', 'nailgun'])
 const TORCH_LIGHTS = 6
 const SHADOW_LIGHTS = 2
 const LIMB_LABEL = { head: 'KOPF', armUL: 'ARM', armUR: 'ARM', armLL: 'UNTERARM', armLR: 'UNTERARM', legUL: 'BEIN', legUR: 'BEIN', legLL: 'UNTERSCHENKEL', legLR: 'UNTERSCHENKEL', chest: 'OBERKÖRPER', pelvis: 'BECKEN' }
 
-export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = () => DEFAULT_MELEE, best = { score: 0, floor: 0 } } = {}) {
+export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, getLoadout = () => DEFAULT_MELEE, getUnlocked = () => unlockedItems({}), best = { score: 0, floor: 0 } } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -37,7 +40,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(0x030204)
   scene.fog = new THREE.FogExp2(0x050307, 0.028)
-  const camera = new THREE.PerspectiveCamera(76, 16 / 9, 0.04, 60)
+  const camera = new THREE.PerspectiveCamera(RENDER_FOV, 16 / 9, 0.04, 60)
   camera.rotation.order = 'YXZ'
   scene.add(camera)
 
@@ -150,7 +153,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
   const globs = []
   let crates = []
   let fogLights = []
-  const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, hp: PLAYER.hp, dashT: 0, dashCd: 0 }
+  const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, hp: PLAYER.hp, maxHp: PLAYER.hp, armor: 0, dashT: 0, dashCd: 0 }
   // Waffen des Runs: Slot 1 = Nahkampfwaffe aus dem Loadout
   let meleeId = MELEE[getLoadout()] ? getLoadout() : DEFAULT_MELEE
   let WEAPONS = weaponSet(meleeId)
@@ -167,6 +170,17 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
   let sprinting = false
   let slideTime = 0
 
+  // Endwerte aus Waffe + Items (items.js computeStats); WEAPONS[0] trägt die veränderten Nahkampfwerte
+  const BASE_PLAYER = { speed: PLAYER.speed, dashCooldown: PLAYER.dashCooldown, comboWindow: SWING.comboWindow }
+  let stats = computeStats(MELEE[meleeId], BASE_PLAYER)
+  function applyStats() {
+    stats = computeStats(MELEE[meleeId], BASE_PLAYER, items.statSources())
+    const set = weaponSet(meleeId)
+    set[0] = { ...set[0], damage: stats.damage, speed: stats.speed, range: stats.range, weight: stats.weight, cleave: stats.cleave, limbMult: stats.limbMult, lifesteal: stats.lifesteal }
+    for (let i = 1; i < set.length; i++) set[i] = { ...set[i], damage: set[i].damage * stats.damageMul }
+    WEAPONS = set
+  }
+
   const capacity = { shotgun: 2, nailgun: 24 }
   const loaded = { ...capacity }
   let reloadRemaining = 0
@@ -180,7 +194,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     WEAPONS = weaponSet(meleeId)
     run = { floor: 1, score: 0, kills: 0, severs: 0, decaps: 0, explodes: 0, time: 0, killedFloor: 0, totalFloor: 0 }
     flashlight.visible = true
-    player.hp = PLAYER.hp
+    player.hp = player.maxHp = PLAYER.hp
+    player.armor = 0
     weapon.cur = 0
     weapon.owned = new Set([meleeId, 'shotgun'])
     weapon.ammo = { ...START_AMMO }
@@ -189,6 +204,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     viewmodel.setWeapon('melee')
     result = null
     feed.length = 0
+    items.newRun({ unlocked: getUnlocked(), kind: MELEE[meleeId].kind, seed })
   }
 
   const say = (text, duration = 2.2) => (message = { text, until: time + duration })
@@ -216,6 +232,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     globs.length = 0
     for (const c of crates) c.mesh.removeFromParent()
     crates = []
+    items.clearFloor()
     world?.dispose()
     world = null
   }
@@ -267,6 +284,13 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       })
       e.rags.push(rag)
     }
+    if (s.elite) {
+      // Elite: mehr Leben, härtere Schläge, roter Ring am Boden (itemsys.js), Boss-Item als Beute
+      e.elite = true
+      e.maxHp = e.hp = e.def.hp * 2.5
+      for (const p of Object.values(e.parts)) p.hp *= 2
+      e.dmgMul = 1.35
+    }
     enemies.push(e)
     return e
   }
@@ -280,8 +304,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     scene.add(world.group)
     life.setFlames(world.flames)
     life.spawnCritters(world.critterSpots, seed + n)
-    crates = dungeon.pickups.map((p) => makeCrate(p.type, (p.x + 0.5) * TILE, (p.y + 0.5) * TILE))
+    crates = dungeon.pickups.filter((p) => CRATE_TYPES.has(p.type)).map((p) => makeCrate(p.type, (p.x + 0.5) * TILE, (p.y + 0.5) * TILE))
     for (const s of dungeon.enemies) spawnEnemy(s)
+    items.setupFloor()
     run.killedFloor = 0
     run.totalFloor = enemies.length
     flow = new Int16Array(dungeon.w * dungeon.h)
@@ -336,10 +361,12 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
         run.decaps++
         run.score += SCORE.decap
         addFeed(`ENTHAUPTET +${SCORE.decap}`, '#ff2a2a')
+        items.onDecap(e, false)
       } else {
         run.score += SCORE.sever
         addFeed(`${LIMB_LABEL[main] ?? 'TEIL'} AB +${SCORE.sever}`, '#ff7a4a')
       }
+      items.onSever(e, main)
       audio.sever()
     }
   }
@@ -357,6 +384,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
 
   function hitEnemy(e, partName, dmg, dir, point, w, cutNormal) {
     if (e.removed) return
+    dmg = items.modifyDamage(e, dmg)
     const kind = w.melee ? w.kind : 'bullet'
     if (e.ragdoll) {
       e.ragdoll = physics.wake(e.ragdoll)
@@ -378,6 +406,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       run.decaps++
       run.score += SCORE.decap
       addFeed(`SCHÄDEL ZERTRÜMMERT +${SCORE.decap}`, '#ff2a2a')
+      items.onDecap(e, true)
       blood.spray(point, tmpV.copy(dir).add(up).normalize(), 60, 4.5, 0.6)
       blood.mist(point, dir, 2)
     } else if (res.severed.length) spawnPieces(e, res.severed, dir, w.melee ? 1.2 + 0.25 * (w.weight ?? 1) : 1)
@@ -388,6 +417,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     e.lastPoint = point.clone()
     e.lastCut = cutNormal
     overkill.add(e)
+    items.onHit(e, partName, dmg, dir, point, w)
     if (e.alive) {
       e.hp -= res.bodyDamage
       const headGone = e.parts.head.severed
@@ -421,7 +451,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     // Belohnung
     const globsN = w?.melee ? 2 : Math.random() < 0.3 ? 1 : 0
     for (let i = 0; i < globsN + (e.def.boss ? 8 : 0); i++) spawnGlob(e.x, 1, e.z)
-    if (Math.random() < AMMO_DROP_CHANCE) crates.push(makeCrate(weapon.owned.has('nailgun') && Math.random() < 0.5 ? 'nails' : 'shells', e.x, e.z))
+    items.onKill(e, w)
+    if (Math.random() < AMMO_DROP_CHANCE + items.ammoDropBonus) crates.push(makeCrate(weapon.owned.has('nailgun') && Math.random() < 0.5 ? 'nails' : 'shells', e.x, e.z))
     checkExit()
     const corpses = enemies.filter((c) => !c.alive && !c.removed)
     if (corpses.length > MAX_CORPSES) removeEnemy(corpses.sort((a, b) => a.corpseAt - b.corpseAt)[0])
@@ -441,6 +472,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       run.kills++
       run.killedFloor++
       run.score += SCORE.kill
+      items.onKill(e, null)
       checkExit()
     }
     if (e.ragdoll) e.ragdoll = physics.wake(e.ragdoll)
@@ -481,7 +513,17 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     spawnGlob(e.x, 1, e.z)
     spawnGlob(e.x, 1, e.z)
     life.addSwarm(e.x, e.z)
+    items.onExplode(e, center)
     removeEnemy(e)
+  }
+
+  /** Kopf ab (Gnadenstoß der Schlachterehre) */
+  function decapitate(e, dir, point) {
+    if (e.removed || e.parts.head.severed) return
+    const list = blowOff(e, 'head')
+    spawnPieces(e, list, dir, 1.4)
+    blood.spray(point, tmpV.copy(dir).add(up).normalize(), 50, 4, 0.5)
+    if (e.alive) kill(e, dir, null, 'head', point, null)
   }
 
   function resolveOverkill() {
@@ -563,6 +605,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     muzzleT = 0.06
     if (w.id === 'shotgun') {
       audio.shotgun()
+      items.onShotgun()
       kickVelocity += 2.7
       camFx.pitch.v += 7
       camFx.roll.v += (Math.random() - 0.5) * 7
@@ -604,6 +647,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
   const camFx = { roll: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, fov: { x: 0, v: 0 } }
   let hitstop = 0
   let slowmo = 0
+  const shutter = { x: 0, y: 0 }
+  const CHEST_DROP = 0.15 // Brustkamera sitzt unter Augenhöhe …
+  const CHEST_FWD = 0.09 // … und etwas vor dem Körper
   let impactFx = 0
   const meleeWeapon = () => WEAPONS[0]
   const vmId = (w) => (w.melee ? 'melee' : w.id)
@@ -613,6 +659,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     melee.serial++
     hitstop = slowmo = impactFx = 0
     for (const s of Object.values(camFx)) s.x = s.v = 0
+    for (const s of Object.values(torso)) s.x = s.v = 0
+    torsoKick = null
   }
 
   function phaseTime(phase) {
@@ -680,6 +728,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     melee.lastP = 0
     setPhase('strike', phaseTime('strike') * (melee.power ? 0.85 : 1))
     audio.whoosh(w.weight, melee.power)
+    items.onStrike(melee.power, melee.charge)
     // der Körper wirft sich in den Schlag
     const side = meleeSide()
     const k = (0.6 + 0.4 * w.weight) * (melee.power ? 1.4 : 1)
@@ -711,6 +760,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     } else if (melee.phase === 'strike') {
       sweepMelee(Math.min(1, p))
       if (p >= 1) {
+        items.onStrikeEnd(melee.power, meleeWeapon().kind, meleeWeapon().range)
         if (!melee.connected) whiff()
         setPhase('recover', phaseTime('recover') * (melee.connected ? 1 : 1.2) * (melee.power ? 1.25 : 1))
       }
@@ -719,7 +769,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       if (p >= 1) {
         melee.phase = 'idle'
         melee.serial++
-        melee.comboT = SWING.comboWindow
+        melee.comboT = stats.comboWindow
         melee.charge = 0
         if (melee.held) startAttack()
       }
@@ -750,7 +800,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       const yaw = sw.yaw[0] + (sw.yaw[1] - sw.yaw[0]) * s
       const pitch = sw.pitch[0] + (sw.pitch[1] - sw.pitch[0]) * s
       for (const low of [0, -0.38, -0.75]) {
-        const dir = forward(yaw, pitch + low)
+        const dir = forward(yaw + torso.yaw.x * 0.85, pitch + low + torso.pitch.x * 0.85)
         const { hit } = traceRay(origin, dir, range, list)
         if (!hit) continue
         const ud = hit.object.userData
@@ -762,7 +812,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
         applyHit(hit, dir, w.damage * mult, hitW, cutNormal)
         if (ud.enemy) {
           melee.hitCount++
-          onMeleeHit(hitW, ud.enemy, hit, dir, wasAlive && !ud.enemy.alive)
+          const killed = wasAlive && !ud.enemy.alive
+          onMeleeHit(hitW, ud.enemy, hit, dir, killed)
+          items.onMeleeHit(ud.enemy, { hit, dir, killed, w: hitW, dmg: w.damage * mult, cutNormal, power: melee.power, attack: melee.attack })
         }
       }
     }
@@ -788,13 +840,17 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     camFx.pitch.v += (melee.attack === 'over' ? 2.8 : 1.3) * wt
     camFx.fov.v -= 48 * wt
     jolt(0.35 + 0.3 * wt)
+    // Der Körper wird vom Ziel gestoppt: Rumpf steht während des Hitstops still, prellt danach zurück
+    for (const s of Object.values(torso)) s.v = 0
+    const over = melee.attack === 'over'
+    torsoKick = { yaw: -side * 2.4 * wt, roll: side * 1.3 * wt, pitch: (over ? 2.6 : 0.7) * wt, fwd: -0.9 * wt, drop: -0.25 * wt, side: side * 0.3 * wt }
     viewmodel.impact(wt, side || 1)
     audio.impact(w.kind, wt, killed)
     // Blut zur Kamera hin
     blood.spray(hit.point, tmpV.copy(dir).negate().add(up).normalize(), Math.round(8 + 6 * wt), 2.4, 0.6)
     if (killed && w.lifesteal) {
-      player.hp = Math.min(PLAYER.hp, player.hp + w.lifesteal)
-      addFeed(`+${w.lifesteal} LEBEN`, '#ff6a3a')
+      player.hp = Math.min(player.maxHp, player.hp + w.lifesteal)
+      addFeed(`+${Math.round(w.lifesteal)} LEBEN`, '#ff6a3a')
     }
     // Blut auf der Waffe
     const before = weapon.blood
@@ -823,41 +879,93 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     }
   }
 
-  // Körperdrehung aus dem Schlagablauf (Ausholen dreht weg, Schlag peitscht durch)
-  const twist = { roll: 0, yaw: 0, pitch: 0 }
-  function meleeTwist() {
-    twist.roll = twist.yaw = twist.pitch = 0
-    if (melee.phase === 'idle' || mode !== 'play') return twist
-    const side = meleeSide()
-    const over = melee.attack === 'over'
-    const t = Math.min(1, melee.t / melee.dur)
-    const ease = t * t * (3 - 2 * t)
-    let k = 0
-    if (melee.phase === 'windup') k = ease
-    else if (melee.phase === 'charge') k = 1 + melee.charge * 0.35
-    if (melee.phase === 'windup' || melee.phase === 'charge') {
-      twist.roll = side * 0.12 * k
-      twist.yaw = -side * 0.09 * k
-      twist.pitch = (over ? 0.14 : 0.045) * k
-    } else if (melee.phase === 'strike') {
-      const s = strikeCurve(t)
-      twist.roll = side * (0.12 - 0.27 * s)
-      twist.yaw = -side * (0.09 - 0.2 * s)
-      twist.pitch = over ? 0.14 - 0.32 * s : 0.045 - 0.12 * s
-    } else {
-      const r = 1 - ease
-      twist.roll = -side * 0.15 * r
-      twist.yaw = side * 0.11 * r
-      twist.pitch = (over ? -0.18 : -0.075) * r
+  // ---------- Oberkörper (Bodycam an der Brust) ----------
+  // Die Kamera sitzt an der Brust und dreht sich mit dem Rumpf. Beim Schlag arbeitet der ganze Körper: Ausholen
+  // dreht den Oberkörper weit zur Schlagseite, lehnt zurück und verlagert das Gewicht auf das hintere Bein; der Schlag
+  // peitscht den Rumpf über die Mitte hinaus, wirft das Gewicht nach vorn und in die Knie. Ein Treffer stoppt den
+  // Körper hart (Hitstop), danach prellt er zurück. Alles als Feder-Masse-System: schwer, mit Nachschwingen.
+  //   yaw/pitch/roll (rad), fwd/side (m, Ausfallschritt/Gewichtsverlagerung), drop (m, in die Knie)
+  const torso = { yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, roll: { x: 0, v: 0 }, fwd: { x: 0, v: 0 }, drop: { x: 0, v: 0 }, side: { x: 0, v: 0 } }
+  const torsoTarget = { yaw: 0, pitch: 0, roll: 0, fwd: 0, drop: 0, side: 0 }
+  let torsoKick = null
+  function updateTorso(rawDt) {
+    const T = torsoTarget
+    for (const k in T) T[k] = 0
+    let w = 8 // Kreisfrequenz der Feder (rad/s): wie schnell der Körper dem Ziel folgt
+    let z = 0.72 // Dämpfung (< 1 schwingt über)
+    if (melee.phase !== 'idle' && mode === 'play' && currentWeapon().melee) {
+      const heavy = Math.min(1.5, 0.75 + 0.3 * (meleeWeapon().weight ?? 1))
+      const side = meleeSide()
+      const over = melee.attack === 'over'
+      const t = Math.min(1, melee.t / melee.dur)
+      const wind = (k) => {
+        T.yaw = -side * 0.27 * heavy * k
+        T.roll = side * 0.11 * k
+        T.pitch = (over ? 0.21 : 0.075) * k
+        T.fwd = -0.1 * k
+        T.drop = (over ? -0.035 : 0.025) * k
+        T.side = side * 0.07 * k
+      }
+      const through = (k) => {
+        T.yaw = side * 0.32 * heavy * k
+        T.roll = -side * 0.16 * k
+        T.pitch = (over ? -0.32 : -0.11) * k
+        T.fwd = 0.2 * k
+        T.drop = (over ? 0.1 : 0.065) * k
+        T.side = -side * 0.08 * k
+      }
+      if (melee.phase === 'windup') {
+        wind(1)
+        w = 10
+        z = 0.85
+      } else if (melee.phase === 'charge') {
+        // Spannung: noch weiter aufdrehen, der Körper zittert
+        const c = melee.charge
+        wind(1 + 0.3 * c)
+        T.yaw += vnoise(time * 31) * 0.012 * c
+        T.pitch += vnoise(time * 37 + 9) * 0.01 * c
+        w = 12
+        z = 0.9
+      } else if (melee.phase === 'strike') {
+        through(melee.power ? 1.25 : 1)
+        w = 30
+        z = 0.38
+      } else if (t < 0.22) {
+        // Durchzug – ohne Treffer reißt der Schwung den Körper weiter
+        through(melee.connected ? 0.5 : 1.15)
+        w = 16
+        z = 0.5
+      } else {
+        w = 7
+        z = 0.72
+      }
     }
-    return twist
+    if (hitstop > 0) {
+      // eingeschlagen: der Körper steht still
+      for (const k in torso) torso[k].v = 0
+      return
+    }
+    if (torsoKick) {
+      for (const k in torsoKick) torso[k].v += torsoKick[k]
+      torsoKick = null
+    }
+    const n = Math.max(1, Math.ceil((rawDt * w) / 0.3))
+    const h = rawDt / n
+    for (let i = 0; i < n; i++)
+      for (const k in torso) {
+        const s = torso[k]
+        s.v += (w * w * (T[k] - s.x) - 2 * z * w * s.v) * h
+        s.x += s.v * h
+      }
   }
 
   // ---------- Bodycam ----------
   // Die Kamera sitzt wie eine Bodycam am Körper: Handkamera-Wackeln je nach Tempo (beim Rennen kräftig),
   // Stöße bei jedem Schritt (abwechselnd links/rechts), beim schnellen Umsehen hängt sie nach und schwingt
   // über, Schüsse/Schläge/Treffer lassen sie rucken und kurz hochfrequent zittern (jolt).
-  const bodycam = { jolt: 0, lagYaw: { x: 0, v: 0 }, lagPitch: { x: 0, v: 0 }, step: 0, side: 1 }
+  // Kamera und Zielrichtung sind getrennt: Maus = Arme/Waffe (Ziel), die Brustkamera hängt am trägen Rumpf, der dem
+  // Ziel als gedämpfte Feder folgt (nachziehen, beim Stoppen überschwingen). Die Waffe zeigt immer aufs Ziel.
+  const bodycam = { jolt: 0, lagYaw: { x: 0, v: 0 }, lagPitch: { x: 0, v: 0 }, step: 0, side: 1, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, init: false, adapt: 0.4, exposure: 1, lastYaw: 0, lastPitch: 0 }
   const jolt = (k) => (bodycam.jolt = Math.min(1.6, bodycam.jolt + k))
   // geglättetes Zufallsrauschen (Value Noise, mehrere Oktaven): unregelmäßig wie eine echte Bodycam, aber ohne
   // Flimmern von Frame zu Frame
@@ -879,14 +987,28 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     }
     impactFx = Math.max(0, impactFx - rawDt * 4.5)
     bodycam.jolt = Math.max(0, bodycam.jolt - rawDt * 2.6)
-    // Nachziehen beim Umsehen: Ziel = gegen die Drehrichtung, schwach gedämpft (schwingt über)
+    // Rumpf folgt dem Ziel (Feder), die Kamera sitzt am Rumpf
+    if (!bodycam.init) {
+      bodycam.yaw.x = player.yaw
+      bodycam.pitch.x = player.pitch
+      bodycam.yaw.v = bodycam.pitch.v = 0
+      bodycam.init = true
+    }
     if (rawDt > 0) {
-      const ty = THREE.MathUtils.clamp((lookDX / rawDt) * 0.000032, -0.06, 0.06)
-      const tp = THREE.MathUtils.clamp((lookDY / rawDt) * 0.000026, -0.045, 0.045)
-      for (const [st, target] of [[bodycam.lagYaw, ty], [bodycam.lagPitch, tp]]) {
-        const k = 95
-        st.v += (-k * (st.x - target) - 2 * Math.sqrt(k) * 0.32 * st.v) * rawDt
-        st.x += st.v * rawDt
+      const n = Math.max(1, Math.ceil(rawDt / 0.008))
+      const h = rawDt / n
+      for (const [st, aim, w, z, max, out] of [
+        [bodycam.yaw, player.yaw, 17, 0.5, 0.11, bodycam.lagYaw],
+        [bodycam.pitch, player.pitch, 20, 0.55, 0.06, bodycam.lagPitch],
+      ]) {
+        for (let i = 0; i < n; i++) {
+          st.v += (w * w * (aim - st.x) - 2 * z * w * st.v) * h
+          st.x += st.v * h
+        }
+        // weich begrenzen: die Kamera hängt höchstens ein paar Grad hinter dem Ziel
+        const lag = st.x - aim
+        if (Math.abs(lag) > max * 2.5) st.x = aim + Math.sign(lag) * max * 2.5
+        out.x = max * Math.tanh((st.x - aim) / max)
       }
     }
   }
@@ -939,12 +1061,67 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       world.exit.setOpen(true)
       audio.open()
       say('DAS HÖLLENTOR IST OFFEN', 3)
+      items.onExitOpen()
     }
   }
 
+  // ---------- Itemsystem ----------
+  const items = createItemSystem({
+    scene,
+    audio,
+    player,
+    blood,
+    get camFx() {
+      return camFx
+    },
+    get time() {
+      return time
+    },
+    get run() {
+      return run
+    },
+    get dungeon() {
+      return dungeon
+    },
+    get world() {
+      return world
+    },
+    get enemies() {
+      return enemies
+    },
+    mode: () => mode,
+    flashlightOn: () => flashlight.visible,
+    dashing: () => player.dashT > 0,
+    sliding: () => slideTime > 0,
+    luck: () => stats.luck,
+    forward: () => forward(),
+    say,
+    addFeed,
+    hurtPlayer,
+    hitEnemy,
+    kill,
+    explodeEnemy: explode,
+    removeEnemy,
+    resolveOverkill,
+    spawnGlob,
+    spawnEnemy,
+    decapitate,
+    shake: (k) => (shake = Math.max(shake, k)),
+    jolt: (k) => jolt(k),
+    setSlowmo: (k) => (slowmo = Math.max(slowmo, k)),
+    recompute: () => applyStats(),
+    onDiscover: (id) => onDiscover?.(id),
+  })
+
   // ---------- Spieler ----------
-  function hurtPlayer(dmg, fromX, fromZ) {
+  function hurtPlayer(dmg, fromX, fromZ, attacker = null) {
     if (mode !== 'play') return
+    // Panzer fängt zuerst ab
+    if (player.armor > 0) {
+      const a = Math.min(player.armor, dmg)
+      player.armor -= a
+      dmg -= a
+    }
     player.hp = Math.max(0, player.hp - dmg)
     hurtFlash = Math.min(1, hurtFlash + 0.5 + dmg / 40)
     camFx.roll.v += (Math.random() < 0.5 ? -1 : 1) * (3 + dmg * 0.15)
@@ -954,7 +1131,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     audio.hurt()
     const a = Math.atan2(fromX - player.x, fromZ - player.z)
     hurtDir = { angle: -(a - (player.yaw + Math.PI)), until: time + 0.8 }
-    if (player.hp <= 0) die()
+    items.onHurt(dmg, attacker)
+    if (player.hp <= 0 && !items.tryRevive()) die()
   }
 
   function die() {
@@ -962,7 +1140,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     deathT = 0
     firing = false
     audio.death()
-    result = onGameOver?.({ floor: run.floor, score: run.score, kills: run.kills, severs: run.severs, decaps: run.decaps, explodes: run.explodes, time: Math.round(run.time) }) ?? null
+    result = onGameOver?.({ floor: run.floor, score: run.score, kills: run.kills, severs: run.severs, decaps: run.decaps, explodes: run.explodes, time: Math.round(run.time), ...items.runStats, items: items.inventory?.passives.length ?? 0 }) ?? null
     if (result?.best != null) best = { score: result.best, floor: result.bestFloor ?? best.floor }
     emitHud(true)
   }
@@ -1003,7 +1181,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     const wz = -fx * sin + fz * cos
     player.dashCd -= dt
     sprinting = fz < 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !firing && melee.phase === 'idle' && !viewmodel.reloading && slideTime <= 0
-    const speed = PLAYER.speed * (sprinting ? 1.55 : 1) * meleeMoveMul()
+    const speed = stats.move * (sprinting ? 1.55 : 1) * meleeMoveMul()
     if (slideTime > 0) {
       slideTime = Math.max(0, slideTime - dt)
       const drag = Math.exp(-2.1 * dt)
@@ -1045,7 +1223,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     player.vx = ((fx * cos + fz * sin) / len) * PLAYER.dashSpeed
     player.vz = ((-fx * sin + fz * cos) / len) * PLAYER.dashSpeed
     player.dashT = PLAYER.dashTime
-    player.dashCd = PLAYER.dashCooldown
+    player.dashCd = stats.dashCd
     audio.dash()
   }
 
@@ -1100,7 +1278,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       const dz = player.z - e.z
       const dist = Math.hypot(dx, dz)
       const sees = dist < 24 && lineOfSight(dungeon, e.x, e.z, player.x, player.z)
-      if (def.boss && e.state !== 'idle') bossInfo = { name: def.name, hp: Math.max(0, e.hp / e.maxHp) }
+      if (def.boss && e.state !== 'idle') bossInfo = { name: def.name, hp: Math.max(0, e.hp / e.maxHp), boss: true }
+      else if (e.elite && e.state !== 'idle' && !bossInfo?.boss) bossInfo = { name: `ELITE-${def.name}`, hp: Math.max(0, e.hp / e.maxHp) }
       const toPlayer = {
         yaw: Math.atan2(Math.sin(Math.atan2(dx, dz) - e.yaw), Math.cos(Math.atan2(dx, dz) - e.yaw)),
         pitch: Math.atan2(PLAYER.eye - 1.7 * def.scale, Math.max(0.5, dist)) * -1,
@@ -1128,6 +1307,25 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
         ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x + e.stumble.x * dt, e.z + e.stumble.z * dt, e.radius * 0.8)
         e.root.position.set(e.x, 0, e.z)
       }
+      // Angst (Kreischglocke, Schürze des Schlächters): weg vom Spieler, keine Angriffe
+      if (e.fear > 0 && !(e.stun > 0)) {
+        e.fear -= dt
+        e.attackT = -1
+        const fl = Math.max(0.001, dist)
+        const fs = def.speed * 1.1 * dt
+        const ox = e.x
+        const oz = e.z
+        ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x - (dx / fl) * fs, e.z - (dz / fl) * fs, e.radius * 0.8)
+        const moved = Math.hypot(e.x - ox, e.z - oz) / Math.max(dt, 1e-4)
+        e.vel.set((e.x - ox) / Math.max(dt, 1e-4), 0, (e.z - oz) / Math.max(dt, 1e-4))
+        let diff = Math.atan2(-dx, -dz) - e.yaw
+        diff = Math.atan2(Math.sin(diff), Math.cos(diff))
+        e.yaw += diff * Math.min(1, dt * 7)
+        e.root.position.set(e.x, 0, e.z)
+        e.root.rotation.y = e.yaw
+        animateEnemy(e, dt, moved, toPlayer)
+        continue
+      }
       if (e.stun > 0) {
         e.vel.copy(e.stumble ?? e.vel.set(0, 0, 0))
         if (e.push) e.vel.add(e.push)
@@ -1146,7 +1344,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
           if (e.rangedShot) spit(e)
           else if (dist < reach + 0.5 && sees) {
             const arms = armCount(e)
-            hurtPlayer(def.damage * (arms ? 1 : 0.5) * (legs < 2 ? 0.7 : 1), e.x, e.z)
+            hurtPlayer(def.damage * (e.dmgMul ?? 1) * (arms ? 1 : 0.5) * (legs < 2 ? 0.7 : 1), e.x, e.z, e)
           }
         }
         if (e.attackT >= 1) {
@@ -1250,7 +1448,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       const pos = p.mesh.position
       let done = p.life <= 0
       if (Math.hypot(pos.x - player.x, pos.z - player.z) < 0.5 && pos.y > 0.2 && pos.y < 2 - slideBlend * 0.75) {
-        hurtPlayer(p.from.def.damage, pos.x, pos.z)
+        hurtPlayer(p.from.def.damage * (p.from.dmgMul ?? 1), pos.x, pos.z)
         done = true
       } else if (pos.y <= 0.05 || pos.y >= WALL_H || isWall(dungeon, Math.floor(pos.x / TILE), Math.floor(pos.z / TILE))) done = true
       if (done) {
@@ -1267,9 +1465,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       c.mesh.position.y = 0.4 + Math.sin(time * 3 + c.x) * 0.06
       if (Math.hypot(c.x - player.x, c.z - player.z) > 1.1) continue
       if (c.type === 'health') {
-        if (player.hp >= PLAYER.hp) continue
-        player.hp = Math.min(PLAYER.hp, player.hp + PICKUPS.health.amount)
-        addFeed(`+${PICKUPS.health.amount} LEBEN`, '#5aff7a')
+        if (player.hp >= player.maxHp) continue
+        const heal = Math.round(PICKUPS.health.amount * items.crateHealMul)
+        player.hp = Math.min(player.maxHp, player.hp + heal)
+        addFeed(`+${heal} LEBEN`, '#5aff7a')
       } else if (c.type === 'nailgun') {
         weapon.owned.add('nailgun')
         weapon.ammo.nails = Math.min(AMMO_MAX.nails, weapon.ammo.nails + 40)
@@ -1278,8 +1477,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
         const key = c.type
         if (key === 'nails' && !weapon.owned.has('nailgun')) continue
         if (weapon.ammo[key] >= AMMO_MAX[key]) continue
-        weapon.ammo[key] = Math.min(AMMO_MAX[key], weapon.ammo[key] + PICKUPS[key].amount)
-        addFeed(`+${PICKUPS[key].amount} ${key === 'shells' ? 'PATRONEN' : 'NÄGEL'}`, '#ffd84a')
+        const amount = Math.round(PICKUPS[key].amount * items.crateAmmoMul)
+        weapon.ammo[key] = Math.min(AMMO_MAX[key], weapon.ammo[key] + amount)
+        addFeed(`+${amount} ${key === 'shells' ? 'PATRONEN' : 'NÄGEL'}`, '#ffd84a')
       }
       c.taken = true
       c.mesh.removeFromParent()
@@ -1293,7 +1493,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       const dx = player.x - m.position.x
       const dz = player.z - m.position.z
       const d = Math.hypot(dx, dz)
-      if (g.age > 0.4 && d < 3.5 && player.hp < PLAYER.hp) {
+      if (g.age > 0.4 && d < items.globRadius && player.hp < player.maxHp) {
         g.vel.x += (dx / d) * 40 * dt
         g.vel.z += (dz / d) * 40 * dt
         g.vel.y += (1.1 - m.position.y) * 10 * dt
@@ -1309,8 +1509,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
         g.vel.y = Math.abs(g.vel.y) * 0.3
       }
       m.rotation.y += dt * 4
-      if (d < 0.7 && g.age > 0.3 && player.hp < PLAYER.hp) {
-        player.hp = Math.min(PLAYER.hp, player.hp + PICKUPS.glob.amount)
+      if (d < 0.7 && g.age > 0.3 && player.hp < player.maxHp) {
+        player.hp = Math.min(player.maxHp, player.hp + PICKUPS.glob.amount * items.globMul)
         audio.glob()
         m.removeFromParent()
         globs.splice(i, 1)
@@ -1375,6 +1575,48 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     return fogLightList
   }
 
+  // Belichtungsautomatik der Bodycam: misst grob das Licht an der Kamera und regelt träge nach – an Fackeln und beim
+  // Mündungsfeuer ist das Bild kurz überbelichtet, im Dunkeln dauert es, bis das Bild wieder hell genug ist
+  function updateExposure(lights, rawDt) {
+    let b = 0
+    for (const l of lights) {
+      const dx = l.position.x - camera.position.x
+      const dy = l.position.y - camera.position.y
+      const dz = l.position.z - camera.position.z
+      const d2 = dx * dx + dy * dy + dz * dz
+      const r2 = l.range * l.range
+      if (d2 < r2) b += (l.intensity * (1 - d2 / r2) ** 2) / (1 + d2 * 0.35)
+    }
+    const k = 1 - Math.exp(-rawDt * (b > bodycam.adapt ? 1.8 : 0.9))
+    bodycam.adapt += (b - bodycam.adapt) * k
+    bodycam.exposure = THREE.MathUtils.clamp(((b + 0.35) / (bodycam.adapt + 0.35)) ** 0.4, 0.8, 1.5)
+  }
+
+  // Fadenkreuz zeigt das echte Ziel (Waffe), nicht die Bildmitte der nachziehenden Brustkamera – inkl. Objektiv
+  const aimV = new THREE.Vector3()
+  const tmpAim = new THREE.Vector3()
+  let aimEl = null
+  function updateAimMark() {
+    aimEl ??= canvas.parentElement
+    if (!aimEl) return
+    camera.updateMatrixWorld()
+    aimV.copy(camera.position).add(forward(0, 0, tmpAim)).project(camera)
+    const sx = aimV.x * 0.5
+    const sy = aimV.y * 0.5
+    // Objektiv umkehren: Ausgabepunkt u mit lens(u) = s (Fixpunkt-Iteration)
+    const asp = camera.aspect
+    let ux = sx
+    let uy = sy
+    for (let i = 0; i < 4; i++) {
+      const r2 = (ux * ux * asp * asp + uy * uy) / (0.25 * (asp * asp + 1))
+      const f = (1 + LENS * r2) / (1 + LENS)
+      ux = sx / f
+      uy = sy / f
+    }
+    aimEl.style.setProperty('--aim-x', (ux * aimEl.clientWidth).toFixed(1) + 'px')
+    aimEl.style.setProperty('--aim-y', (-uy * aimEl.clientHeight).toFixed(1) + 'px')
+  }
+
   // ---------- Schleife ----------
   let raf = 0
   let last = performance.now()
@@ -1407,11 +1649,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       kickVelocity = (kickVelocity - 13 * impulse * dt) * decay
       updatePlayer(dt)
       if (firing) fire()
-      hudBoss = updateEnemies(dt)
-      updateProjectiles(dt)
+      // Zeitgerinnsel: die Welt wird zäh, der Spieler bleibt schnell
+      const edt = dt * items.worldScale
+      hudBoss = updateEnemies(edt)
+      updateProjectiles(edt)
       updatePickups(dt)
       updateMelee(dt)
-      if (world?.exit.open && Math.hypot(world.exit.x - player.x, world.exit.z - player.z) < 1.0) {
+      items.update(dt, rawDt)
+      if (mode === 'play' && world?.exit.open && Math.hypot(world.exit.x - player.x, world.exit.z - player.z) < 1.0) {
+        items.onFloorLeave()
         mode = 'fade'
         fadeT = 0
         fadeLoaded = false
@@ -1480,7 +1726,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     const weight = stepping ? Math.min(1, speed / PLAYER.speed) * (0.32 + 0.68 * sprintBlend) : 0
     gait = THREE.MathUtils.damp(gait, weight, 9, motionDt)
     const step = Math.sin(stride)
-    const tw = meleeTwist()
+    updateTorso(rawDt)
+    const tw = torso
     // Schrittstöße (Bodycam): jeder Fußaufsatz ruckt Blick und Neigung, abwechselnd links/rechts
     const stepIdx = Math.floor(stride / Math.PI)
     if (stepping && stepIdx !== bodycam.step) {
@@ -1499,24 +1746,41 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     const fast = bodycam.jolt * 0.04
     const bcPitch = fbm(tt * rate, 11) * hand + vnoise(tt * 27 + 5) * fast + bodycam.lagPitch.x
     const bcYaw = fbm(tt * rate * 0.8, 37) * hand * 0.9 + vnoise(tt * 23 + 61) * fast * 0.8 + bodycam.lagYaw.x
-    const bcRoll = fbm(tt * rate * 0.7, 83) * hand * 1.5 + vnoise(tt * 19 + 97) * fast * 1.3 - bodycam.lagYaw.x * 0.6
-    let eye = PLAYER.eye - slideBlend * 0.78 + gait * (0.024 * Math.cos(2 * stride) - 0.004 * Math.cos(4 * stride))
-    let roll = turnLean + gait * 0.026 * Math.sin(stride - 0.18) + slideBlend * 0.035 + tw.roll + camFx.roll.x * 0.2 + bcRoll
-    const side = step * gait * 0.029 - tw.roll * 0.5
+    const bcRoll = fbm(tt * rate * 0.7, 83) * hand * 1.5 + vnoise(tt * 19 + 97) * fast * 1.3 - bodycam.lagYaw.x * 0.5
+    // Brustkamera: tiefer als die Augen und etwas vor dem Körper; Schritte schaukeln den Rumpf (Gewicht von Bein
+    // zu Bein, Schultern drehen gegen das Becken)
+    let eye = PLAYER.eye - CHEST_DROP - slideBlend * 0.72 + gait * (0.026 * Math.cos(2 * stride) - 0.005 * Math.cos(4 * stride)) - tw.drop.x
+    let roll = turnLean + gait * 0.032 * Math.sin(stride - 0.18) + slideBlend * 0.035 + tw.roll.x + camFx.roll.x * 0.2 + bcRoll
+    const side = step * gait * 0.034 + tw.side.x
     const pitchBob = Math.sin(2 * stride - 0.45) * gait * 0.014
+    // Ausfallschritt nur, soweit vor der Brust Platz ist
+    const room = castRay(dungeon, player.x, player.z, -Math.sin(player.yaw), -Math.cos(player.yaw), 1.2) - 0.32 - CHEST_FWD
+    const lunge = Math.min(tw.fwd.x, Math.max(0, room)) + CHEST_FWD
     if (mode === 'dead') {
       const k = Math.min(1, deathT * 1.6)
       eye = PLAYER.eye - k * k * 1.35
       roll = k * 0.6
     }
-    camera.position.set(player.x + Math.cos(player.yaw) * side + Math.sin(impactTime * 38) * shake * 0.036, eye + Math.sin(impactTime * 51) * shake * 0.044, player.z - Math.sin(player.yaw) * side)
-    camera.rotation.set(player.pitch + kick + pitchBob + tw.pitch + camFx.pitch.x * 0.2 + bcPitch + shake * 0.035 * Math.cos(impactTime * 47), player.yaw + gait * 0.007 * Math.cos(stride) + tw.yaw + camFx.yaw.x * 0.16 + bcYaw, roll)
+    const fx = -Math.sin(player.yaw)
+    const fz = -Math.cos(player.yaw)
+    camera.position.set(player.x + Math.cos(player.yaw) * side + fx * lunge + Math.sin(impactTime * 38) * shake * 0.036, eye + Math.sin(impactTime * 51) * shake * 0.044, player.z - Math.sin(player.yaw) * side + fz * lunge)
+    camera.rotation.set(player.pitch + kick + pitchBob + tw.pitch.x + camFx.pitch.x * 0.2 + bcPitch + shake * 0.035 * Math.cos(impactTime * 47), player.yaw + gait * 0.011 * Math.cos(stride) + tw.yaw.x + camFx.yaw.x * 0.16 + bcYaw, roll)
     if (debugCam) {
       camera.position.copy(debugCam.pos())
       camera.lookAt(debugCam.target())
     }
+    // Rolling Shutter aus der tatsächlichen Drehgeschwindigkeit der Kamera (auch der Rumpfdrehung beim Schlag)
+    if (rawDt > 0) {
+      let dy = camera.rotation.y - bodycam.lastYaw
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy))
+      const dp = camera.rotation.x - bodycam.lastPitch
+      shutter.x = THREE.MathUtils.clamp((-dy / rawDt) * 0.0085, -0.045, 0.045)
+      shutter.y = THREE.MathUtils.clamp((dp / rawDt) * 0.0085, -0.03, 0.03)
+    }
+    bodycam.lastYaw = camera.rotation.y
+    bodycam.lastPitch = camera.rotation.x
     // FOV: Schlag reißt das Bild auf, Treffer zieht zusammen, Aufladen verengt den Blick
-    const fov = 76 + camFx.fov.x * 0.05 - melee.charge * 5
+    const fov = RENDER_FOV + camFx.fov.x * 0.05 - melee.charge * 5
     if (Math.abs(camera.fov - fov) > 0.01) {
       camera.fov = fov
       camera.updateProjectionMatrix()
@@ -1528,12 +1792,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     const probe = (off, len) => castRay(dungeon, player.x + 0.15 * Math.cos(player.yaw), player.z - 0.15 * Math.sin(player.yaw), -Math.sin(player.yaw + off), -Math.cos(player.yaw + off), len * horizontal) / horizontal
     const clearance = Math.min(probe(0, reach), probe(-0.55, reach * 0.8) / 0.8)
     const tuck = firing || melee.phase !== 'idle' || reloadRemaining > 0 || time < weapon.nextFire ? 0 : 1 - THREE.MathUtils.smoothstep(clearance, 0.34, reach)
-    viewmodel.update(motionDt, { lookDX, lookDY, speed, firing, sprint: sprintBlend, slide: slideBlend, stride, gait, tuck, melee: meleeView() })
+    viewmodel.update(motionDt, { lookDX, lookDY, speed, firing, sprint: sprintBlend, slide: slideBlend, stride, gait, tuck, melee: meleeView(), lead: { yaw: -bodycam.lagYaw.x, pitch: -bodycam.lagPitch.x } })
     viewmodel.scene.visible = mode === 'play' || mode === 'fade' || mode === 'paused'
     lookDX = 0
     lookDY = 0
 
-    post.update(time, collectFogLights(), { windows: world?.nearbyWindows, hurt: hurtFlash, lowHp: mode === 'play' && player.hp < 30 ? 1 : 0, death: mode === 'dead' ? Math.min(1, deathT) : 0, impact: impactFx })
+    const lights = collectFogLights()
+    updateExposure(lights, rawDt)
+    updateAimMark()
+    post.update(time, lights, { windows: world?.nearbyWindows, hurt: hurtFlash, lowHp: mode === 'play' && player.hp < Math.min(30, player.maxHp * 0.3) ? 1 : 0, death: mode === 'dead' ? Math.min(1, deathT) : 0, impact: impactFx, shutter, exposure: bodycam.exposure })
     post.render()
 
     // dynamische Auflösung
@@ -1557,7 +1824,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
     onHud?.({
       mode,
       hp: Math.ceil(player.hp),
-      maxHp: PLAYER.hp,
+      maxHp: player.maxHp,
+      armor: Math.ceil(player.armor),
+      inv: items.hud(),
+      stats: { damage: stats.damage, speed: stats.speed, range: stats.range, weight: stats.weight, cleave: stats.cleave, move: stats.move, luck: stats.luck, lifesteal: stats.lifesteal },
       floor: run.floor,
       score: run.score,
       kills: run.kills,
@@ -1693,11 +1963,18 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       weapon.blood = 0
       viewmodel.setMelee(id)
       viewmodel.setWeapon('melee')
+      applyStats()
       emitHud(true)
     },
     dash,
     slide,
     reload,
+    useActive() {
+      if (mode === 'play') items.useActive()
+    },
+    useAmpulle() {
+      if (mode === 'play') items.useAmpulle()
+    },
     toggleLight() { if (mode === 'play') flashlight.visible = !flashlight.visible },
     selectSlot,
     cycleWeapon,
@@ -1705,6 +1982,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       player,
       weapon,
       melee,
+      torso,
+      bodycam,
       get dungeon() {
         return dungeon
       },
@@ -1719,6 +1998,20 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       fire,
       get enemies() {
         return enemies
+      },
+      items,
+      hitEnemy,
+      resolveOverkill,
+      /** Test: neuer Run mit festem Seed, optional direkt auf Ebene n */
+      restart(s, n = 1) {
+        seed = s >>> 0
+        newRun()
+        run.floor = n
+        loadFloor(n)
+        mode = 'play'
+      },
+      get stats() {
+        return stats
       },
       get pieces() {
         return pieces
@@ -1739,6 +2032,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, getLoadout = 
       life.dispose()
       post.dispose()
       viewmodel.dispose()
+      items.dispose()
       audio.dispose()
       for (const g of [globGeo, bileGeo, crateGeo, crossGeo]) g.dispose()
       for (const m of [globMat, bileMat, crossMat, ...Object.values(crateMats)]) m.dispose()

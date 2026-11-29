@@ -9,11 +9,12 @@ const WARFARE_PORT = Number(process.env.WARFARE_PORT ?? 3101)
 
 const root = import.meta.dirname
 const FULL_THUMBS = path.join(root, 'public', 'thumbs') // alle Creative-Thumbnails, nur lokal (nicht im Repository)
-const PUBLIC_THUMBS = path.join(root, 'thumbs-public') // freigegebene Auswahl (im Repository), scripts/select-thumbs.mjs
+const PUBLIC_THUMBS = path.join(root, 'thumbs-public') // freigegebene Auswahl (nur lokal), scripts/select-thumbs.mjs
 
 // Thumbnails für OMGO MEMORY:
-//   - öffentliche Builds (Pages, Artifact, Deploy-Paket): immer nur thumbs-public/
-//   - lokal: public/thumbs, falls vorhanden (aus dem Creative Manager kopiert), sonst ebenfalls thumbs-public/
+//   - Builds (Pages, Artifact, Deploy-Paket, npm run build): nie – die Bilder kommen nur vom Arena-Server
+//     (server/warfare-server.mjs, Route /thumbs/), ohne Server zeigt Memory Platzhalter
+//   - Vite-Dev-Server: public/thumbs, falls vorhanden (aus dem Creative Manager kopiert), sonst thumbs-public/
 // Außerdem entfernt der Plugin bei öffentlichen Builds Audio-Dateien, auf die kein Code mehr verweist
 // (Vite kopiert Dateien aus einem eager import.meta.glob auch aus wegfallenden Zweigen, siehe core/menuMusic.js).
 function arcadeAssets(publicBuild) {
@@ -34,10 +35,8 @@ function arcadeAssets(publicBuild) {
       })
     },
     writeBundle() {
-      if (!useFull()) {
-        fs.rmSync(path.join(outDir, 'thumbs'), { recursive: true, force: true })
-        if (fs.existsSync(PUBLIC_THUMBS)) fs.cpSync(PUBLIC_THUMBS, path.join(outDir, 'thumbs'), { recursive: true })
-      }
+      // Vite kopiert public/ komplett mit – die Thumbnails dürfen in keinem Build landen
+      fs.rmSync(path.join(outDir, 'thumbs'), { recursive: true, force: true })
       if (!publicBuild) return
       const assets = path.join(outDir, 'assets')
       const code = fs

@@ -37,3 +37,6 @@ public/thumbs/
 dist-pages
 
 
+
+# Freigegebene Memory-Thumbnails: nur lokal, der Arena-Server liefert sie aus (nirgends hochladen)
+/thumbs-public/
