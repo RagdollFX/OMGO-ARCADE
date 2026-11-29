@@ -463,21 +463,14 @@ export function createItemSystem(ctx) {
     floorObjs.push(o)
     return o
   }
+  /** Gitter öffnen/schließen; schließt nicht, solange ein Gegner in der Tür steht (dann false, später erneut) */
   function setGate(o, closed) {
-    if (closed) {
-      // wer in der Zelle steht, wird hinausgeschoben (sonst steckt er in der Wand)
-      const { dx, dy } = o.room.door
-      for (const e of ctx.enemies) {
-        if (e.removed || Math.floor(e.x / TILE) !== o.tx || Math.floor(e.z / TILE) !== o.ty) continue
-        e.x += dx * TILE
-        e.z += dy * TILE
-        e.root.position.set(e.x, 0, e.z)
-      }
-    }
+    if (closed && ctx.enemies.some((e) => !e.removed && Math.floor(e.x / TILE) === o.tx && Math.floor(e.z / TILE) === o.ty)) return false
     o.closed = closed
     o.target = closed ? 0 : 3.6
     setCell(o.tx, o.ty, closed ? WALL : FLOOR)
     audio.gate(!closed)
+    return true
   }
   function setCell(tx, ty, v) {
     const d = ctx.dungeon
@@ -1393,9 +1386,8 @@ export function createItemSystem(ctx) {
     for (const pit of floorState.pitRooms) {
       const r = pit.room
       const inside = ptx >= r.x && ptx < r.x + r.w && pty >= r.y && pty < r.y + r.h
-      if (pit.state === 'idle' && inside) {
+      if (pit.state === 'idle' && inside && setGate(pit.gate, true)) {
         pit.state = 'fight'
-        setGate(pit.gate, true)
         say('SCHLACHTGRUBE – ÜBERLEBE', 2.5)
         pit.delay = 0.8
       } else if (pit.state === 'fight') {

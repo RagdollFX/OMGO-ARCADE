@@ -38,6 +38,7 @@ const PROXY_KINDS = new Set([
   'decor',
   'forage',
   'machine',
+  'helper',
 ])
 
 export function createWorldView({ scene, library, materials, ground, getState, rt, particles }) {
@@ -104,7 +105,7 @@ export function createWorldView({ scene, library, materials, ground, getState, r
         (0.92 + h * 0.16) * (def.kind === 'tree' ? treeScale(o.g) : 1),
       )
     }
-    if (def.kind === 'decor' || def.kind === 'machine')
+    if (def.kind === 'decor' || def.kind === 'machine' || def.kind === 'helper')
       return placeMatrix(cx, 0, cz, (o.rot * Math.PI) / 2)
     return placeMatrix(cx, 0, cz)
   }

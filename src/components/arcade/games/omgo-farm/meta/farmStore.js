@@ -36,6 +36,7 @@ import {
   BUILDINGS,
   pay,
   buyMachine,
+  buyHelper,
 } from '../shared/economy.js'
 import { startJob, cancelJob, RECIPES } from '../shared/processing.js'
 import { moveSlot, quickMove } from '../shared/inventory.js'
@@ -303,6 +304,14 @@ export const useFarmStore = defineStore('omgo-farm', () => {
       res.ok ? `${ITEMS[type].name} gekauft – wähle es in der Hotbar und platziere es.` : null,
     )
   }
+  function buyHelperItem(type) {
+    const res = buyHelper(state.value, type)
+    if (res.ok) addFeed([[type, 1]])
+    return result(
+      res,
+      res.ok ? `${ITEMS[type].name} gekauft – wähle ihn in der Hotbar und stelle ihn auf.` : null,
+    )
+  }
   /** Gerät befüllen: Zutaten für n Portionen einlegen */
   function process(uid, recipeId, n = 1) {
     const res = startJob(state.value, uid, recipeId, n)
@@ -364,6 +373,7 @@ export const useFarmStore = defineStore('omgo-farm', () => {
     buildCheck,
     payBuilding,
     buyDevice,
+    buyHelperItem,
     process,
     cancelProcess,
     move,

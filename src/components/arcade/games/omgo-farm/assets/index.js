@@ -8,6 +8,7 @@ import { cropModel, soil } from './crops.js'
 import * as buildings from './buildings.js'
 import * as decor from './decor.js'
 import * as machines from './machines.js'
+import * as helpers from './helpers.js'
 import { farmer, toolHoe, toolAxe, toolPickaxe, toolCan, toolSeeds } from './characters.js'
 import { chicken, cow, sheep } from './animals.js'
 import { itemModel, ITEM_MODEL_KEYS, heart, sleepZ, butterfly, bird, lilyPad } from './items.js'
@@ -52,6 +53,18 @@ const REGISTRY = {
   },
   decor: { cull: false, build: (type) => decor[type]() },
   machine: { cull: false, build: (type) => machines[type]() },
+  helper: {
+    cull: false,
+    build: (type) =>
+      ({
+        sprinkler: helpers.sprinkler,
+        'sprinkler-2': helpers.sprinkler2,
+        'sprinkler-3': helpers.sprinkler3,
+        trough: helpers.trough,
+        collector: helpers.collector,
+        harvester: helpers.harvester,
+      })[type](),
+  },
   fence: {
     cull: false,
     build: (part) => (part === 'post' ? decor.fencePost() : decor.fenceRail()),
@@ -129,6 +142,7 @@ export function objectModelKey(type, v = 0, g = null) {
       return 'fence:post'
     default:
       if (OBJECTS[type]?.kind === 'machine') return `machine:${type}`
+      if (OBJECTS[type]?.kind === 'helper') return `helper:${type}`
       return OBJECTS[type]?.kind === 'building' ? `building:${type}` : `decor:${type}`
   }
 }

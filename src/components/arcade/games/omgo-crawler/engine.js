@@ -22,7 +22,7 @@ import { computeStats, unlockedItems } from './items.js'
 import { createItemSystem } from './itemsys.js'
 import { createRunLog, enemySource } from './telemetry.js'
 import { createBodyRig } from './bodyrig.js'
-import { attackPose, buildAttack, COMBAT, interrupts, nextAttack, postureDamage, postureFor, regenStamina, resolveHit, swingCost } from './combat.js'
+import { attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, postureDamage, postureFor, regenStamina, resolveHit, swingCost } from './combat.js'
 
 const MAX_CORPSES = 26
 const CRATE_TYPES = new Set(['health', 'shells', 'nails', 'nailgun'])
@@ -352,6 +352,11 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       for (const p of Object.values(e.parts)) p.hp *= 2
       e.dmgMul = 1.35
     }
+    // Schwierigkeit (combat.js): mehr Leben, mehr Schaden
+    e.maxHp *= COMBAT.enemyHealth
+    e.hp = e.maxHp
+    for (const p of Object.values(e.parts)) p.hp *= COMBAT.enemyHealth
+    e.dmgMul = (e.dmgMul ?? 1) * COMBAT.enemyDamage
     // Kampf: Haltung statt Dauerbetäubung, feste Angriffsmuster (combat.js)
     const ps = postureFor(s.type, e.elite)
     e.postureMax = e.posture = ps.max
@@ -964,9 +969,11 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         e.posture -= postureDamage(dmg, wt, melee.power)
         const spitting = !!e.atk?.hits.some((h) => h.projectile)
         if (e.posture <= 0) breakPosture(e)
-        else if (interrupts(e.armor, { winding: !!e.atk, spitting })) {
+        else if (interrupts(e.armor, { winding: !!e.atk, spitting }) && time >= (e.flinchUntil ?? 0)) {
+          // Taumeln – danach eine Weile nicht erneut unterbrechbar: kein Festprügeln, der Gegner schlägt zurück
           e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 1.4 + 1.2 * wt)
           e.stun = Math.max(e.stun ?? 0, 0.18 + 0.1 * wt)
+          e.flinchUntil = time + COMBAT.flinchCooldown
           cancelEnemyAttack(e)
         } else e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 0.3 * wt)
       }
@@ -1439,6 +1446,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     e.atkPose = null
     e.attackT = -1
     if (e.glow) e.glow.visible = false
+    if (e.hopY) {
+      e.hopY = 0
+      e.feet = null
+    }
   }
 
   function startEnemyAttack(e, id) {
@@ -1459,12 +1470,13 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
   function endEnemyAttack(e) {
     cancelEnemyAttack(e)
     const [a, b] = COMBAT.lull
-    e.lull = (a + Math.random() * (b - a)) * (e.def.boss ? 0.6 : 1)
+    e.lull = Math.random() < COMBAT.followUp ? 0.05 : (a + Math.random() * (b - a)) * (e.def.boss ? 0.6 : 1)
   }
 
   const telegraphGeo = new THREE.SphereGeometry(0.13, 12, 8)
   const telegraphMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 0.15, 0.05), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending })
-  function setTelegraph(e, on, k = 1) {
+  const parryGlowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 1.25, 0.2), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })
+  function setTelegraph(e, on, k = 1, gold = false) {
     if (!on && !e.glow) return
     if (!e.glow) {
       const head = e.parts.head
@@ -1474,7 +1486,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       head.pivot.add(e.glow)
     }
     e.glow.visible = on
-    if (on) e.glow.scale.setScalar(0.8 + 1.2 * k + Math.sin(time * 40) * 0.15)
+    e.glow.material = gold ? parryGlowMat : telegraphMat
+    // klein halten: der Bloom macht es ohnehin größer
+    if (on) e.glow.scale.setScalar((gold ? 0.55 : 0.5 + 0.7 * k) + Math.sin(time * 40) * 0.08)
   }
 
   /** liegt der Spieler im Treffer-Kegel des Gegners? */
@@ -1837,7 +1851,21 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     const oz = e.z
     if (a.lunge && t > a.lunge.from && before < a.lunge.to) {
       const k = (Math.min(t, a.lunge.to) - Math.max(before, a.lunge.from)) / (a.lunge.to - a.lunge.from)
-      const step = a.lunge.dist * k
+      let step = a.lunge.dist * k
+      // vor dem Spieler stoppen statt durch ihn hindurch (sonst landet der Gegner hinter ihm)
+      const pdx = player.x - e.x
+      const pdz = player.z - e.z
+      const along = pdx * Math.sin(e.yaw) + pdz * Math.cos(e.yaw)
+      const across = Math.abs(pdx * Math.cos(e.yaw) - pdz * Math.sin(e.yaw))
+      const minD = e.radius + PLAYER.radius + 0.25
+      if (along > 0 && across < minD + 0.3) step = Math.min(step, Math.max(0, along - minD))
+      // Sprungbogen: Körper hebt ab, die Füße planen nach der Landung neu (kein Nachrutschen)
+      if (a.lunge.hop) {
+        const p = Math.min(1, Math.max(0, (t - a.lunge.from) / (a.lunge.to - a.lunge.from)))
+        e.hopY = Math.sin(Math.PI * p) * a.lunge.hop * e.def.scale
+        e.feet = null
+        if (t >= a.lunge.to) e.hopY = 0
+      }
       const nx = e.x + Math.sin(e.yaw) * step
       const nz = e.z + Math.cos(e.yaw) * step
       ;[e.x, e.z] = moveWithProps(e.x, e.z, nx, nz, e.radius * 0.8)
@@ -1876,10 +1904,12 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       }
     }
     if (!e.atk) return
-    // Pose und rotes Aufglühen vor unblockbaren Treffern
+    // Pose; Augen glühen rot vor unblockbaren Treffern und golden im Parier-Fenster
     const pose = attackPose(a, t)
     e.atkPose = pose
-    setTelegraph(e, pose.danger, pose.wind)
+    const nextHit = a.hits.find((h, i) => !e.atkDone.has(i) && t < h.t)
+    const parryNow = !!nextHit && isParryable(a, nextHit) && nextHit.t - t <= COMBAT.parry.window * COMBAT.windowScale
+    setTelegraph(e, pose.danger || parryNow, parryNow ? 1 : pose.wind, parryNow)
     if (pose.danger) {
       const idx = a.hits.findIndex((h) => t < h.t)
       if (idx >= 0 && !e.atkWarned.has(idx)) {
@@ -1890,9 +1920,69 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (t >= a.end) endEnemyAttack(e)
     const moved = Math.hypot(e.x - ox, e.z - oz) / Math.max(dt, 1e-4)
     e.vel.set((e.x - ox) / Math.max(dt, 1e-4), 0, (e.z - oz) / Math.max(dt, 1e-4))
-    e.root.position.set(e.x, 0, e.z)
+    e.root.position.set(e.x, e.hopY ?? 0, e.z)
     e.root.rotation.y = e.yaw
     animateEnemy(e, dt, moved, toPlayer)
+  }
+
+  // ---------- Parier-Marker ----------
+  // Ring ums Fadenkreuz für den nächsten Treffer, der dich erreichen kann: läuft bis zum Treffer zusammen, im
+  // Parier-Fenster golden; rot bei unblockbaren Angriffen (ausweichen), weiß bei nur blockbaren (Spucke, Ansturm).
+  // Ein Pfeil zeigt die Richtung des Angreifers. Wird jedes Frame über CSS-Variablen gesetzt (wie das Fadenkreuz).
+  const PM_LEAD = 0.9
+  function incomingThreat() {
+    let best = null
+    const ws = Math.max(0.2, items.worldScale)
+    for (const e of enemies) {
+      if (!e.alive || e.removed || !e.atk) continue
+      const a = e.atk
+      const i = a.hits.findIndex((h, k) => !e.atkDone.has(k) && e.atkT < h.t)
+      if (i < 0) continue
+      const h = a.hits[i]
+      const dx = player.x - e.x
+      const dz = player.z - e.z
+      const d = Math.hypot(dx, dz)
+      let tt = (h.t - e.atkT) / ws
+      if (h.projectile) tt += Math.max(0, d - 0.5) / h.projectile.speed / ws
+      else {
+        const lungeReach = a.lunge ? a.lunge.dist : 0
+        if (d > h.range + PLAYER.radius + lungeReach + 1.2) continue
+        if (h.cone < 360 && d > 0.3 && (dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)) / d < Math.cos(Math.min(Math.PI, ((h.cone / 2 + 25) * Math.PI) / 180))) continue
+      }
+      if (tt > PM_LEAD || (best && tt >= best.tt)) continue
+      best = { tt, kind: isUnblockable(a, h) ? 'danger' : isParryable(a, h) ? 'parry' : 'block', x: e.x, z: e.z }
+    }
+    // Geschosse im Flug
+    for (const p of projectiles) {
+      if (p.dodged || !p.atk) continue
+      const pos = p.mesh.position
+      const dx = player.x - pos.x
+      const dz = player.z - pos.z
+      const d = Math.hypot(dx, dz)
+      const sp = Math.hypot(p.vel.x, p.vel.z) || 1
+      if ((dx * p.vel.x + dz * p.vel.z) / (d * sp) < 0.9) continue
+      const tt = d / sp
+      if (tt <= PM_LEAD && (!best || tt < best.tt)) best = { tt, kind: 'block', x: pos.x, z: pos.z }
+    }
+    return best
+  }
+  function updateParryMark() {
+    if (!aimEl) return
+    const th = mode === 'play' ? incomingThreat() : null
+    if (!th) {
+      if (aimEl.dataset.pm) {
+        aimEl.dataset.pm = ''
+        aimEl.style.setProperty('--pm-on', '0')
+      }
+      return
+    }
+    const win = th.kind === 'parry' ? COMBAT.parry.window * COMBAT.windowScale : th.kind === 'danger' ? (COMBAT.dodge.iEnd - COMBAT.dodge.iStart) * 0.8 : 0.25
+    aimEl.dataset.pm = th.kind
+    aimEl.style.setProperty('--pm-on', '1')
+    aimEl.style.setProperty('--pm-k', (1 - Math.min(1, th.tt / PM_LEAD)).toFixed(3))
+    aimEl.style.setProperty('--pm-win', th.tt <= win ? '1' : '0')
+    const ang = Math.atan2(th.x - player.x, th.z - player.z)
+    aimEl.style.setProperty('--pm-ang', `${(-(ang - (player.yaw + Math.PI))).toFixed(3)}rad`)
   }
 
   // Galle des Spuckers
@@ -2284,6 +2374,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     const lights = collectFogLights()
     updateExposure(lights, rawDt)
     updateAimMark()
+    updateParryMark()
     post.update(time, lights, { windows: world?.nearbyWindows, hurt: hurtFlash, lowHp: mode === 'play' && player.hp < Math.min(30, player.maxHp * 0.3) ? 1 : 0, death: mode === 'dead' ? Math.min(1, deathT) : 0, impact: impactFx, shutter, exposure: bodycam.exposure })
     post.render()
 
@@ -2559,6 +2650,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       audio.dispose()
       for (const g of [globGeo, bileGeo, crateGeo, crossGeo, telegraphGeo, sparkGeo]) g.dispose()
       telegraphMat.dispose()
+      parryGlowMat.dispose()
       for (const m of sparkMats.values()) m.dispose()
       for (const m of [globMat, bileMat, crossMat, ...Object.values(crateMats)]) m.dispose()
       for (const m of Object.values(mats)) m.dispose()

@@ -174,7 +174,8 @@ export function createGround(materials) {
       else if (def.kind === 'tree') occ.push({ x: o.i + 0.5, z: o.j + 0.5, r: 0.55, k: 0.3 })
       else if (['rock', 'stump', 'bush', 'log'].includes(def.kind))
         occ.push({ x: o.i + 0.5, z: o.j + 0.5, r: 0.42, k: 0.22 })
-      else if (def.kind === 'decor') occ.push({ x: o.i + 0.5, z: o.j + 0.5, r: 0.3, k: 0.14 })
+      else if (def.kind === 'decor' || def.kind === 'helper')
+        occ.push({ x: o.i + 0.5, z: o.j + 0.5, r: 0.3, k: 0.14 })
       else if (def.kind === 'machine') occ.push({ x: o.i + 0.5, z: o.j + 0.5, r: 0.48, k: 0.24 })
     }
     // Kontaktschatten: je Schattenwerfer nur die Pixel in seiner Nähe

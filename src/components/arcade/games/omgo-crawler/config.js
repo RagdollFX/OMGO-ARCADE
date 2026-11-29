@@ -79,7 +79,7 @@ export const ENEMIES = {
   ghoul: {
     name: 'GHUL',
     hp: 60,
-    speed: 3.9,
+    speed: 4.3,
     damage: 10,
     reach: 1.25,
     attackTime: 0.38,
@@ -94,7 +94,7 @@ export const ENEMIES = {
   spitter: {
     name: 'SPUCKER',
     hp: 52,
-    speed: 3.1,
+    speed: 3.4,
     damage: 12,
     reach: 1.2,
     attackTime: 0.5,
@@ -111,7 +111,7 @@ export const ENEMIES = {
   brute: {
     name: 'BRUTALO',
     hp: 230,
-    speed: 2.5,
+    speed: 2.9,
     damage: 24,
     reach: 1.7,
     attackTime: 0.55,
@@ -126,7 +126,7 @@ export const ENEMIES = {
   butcher: {
     name: 'DER SCHLÄCHTER',
     hp: 1500,
-    speed: 3.2,
+    speed: 3.7,
     damage: 34,
     reach: 2.4,
     attackTime: 0.6,

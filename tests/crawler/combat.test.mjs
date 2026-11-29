@@ -50,8 +50,8 @@ test('Blocken: Schaden und Ausdauer, Blockbruch, nur nach vorn, unblockbar', () 
   const blk = { ...base, blocking: true, blockStart: base.now - 1 }
   const r = resolveHit(blk, claw, hit)
   assert.equal(r.result, 'block')
-  assert.equal(r.dmg, Math.round(10 * 0.25))
-  assert.equal(r.stamina, 100 - 12)
+  assert.equal(r.dmg, Math.round(10 * (1 - COMBAT.block.absorb)))
+  assert.equal(r.stamina, 100 - 10 * COMBAT.block.cost)
   assert.equal(resolveHit({ ...blk, stamina: 5 }, claw, hit).result, 'guardbreak')
   assert.equal(resolveHit({ ...blk, facingCos: 0 }, claw, hit).result, 'hit', 'von hinten nicht geblockt')
   const stomp = buildAttack('brute', 'stomp')
@@ -105,7 +105,7 @@ test('Pose: Ausholen steigt bis zum Treffer, unblockbar leuchtet', () => {
 
 test('Ausdauer, Haltung, Hyper-Armor', () => {
   assert.equal(regenStamina(50, 0.3, 1), 50, 'Pause nach Verbrauch')
-  assert.equal(regenStamina(50, 1, 0.5), 70)
+  assert.equal(regenStamina(50, 1, 0.5), 50 + COMBAT.stamina.regen * 0.5)
   assert.equal(regenStamina(50, 1, 0.5, { blocking: true }), 50, 'beim Blocken keine Regeneration')
   assert.equal(regenStamina(95, 1, 1), COMBAT.stamina.max)
   assert.ok(swingCost(2.3) > swingCost(1) && swingCost(1) > swingCost(0.7))

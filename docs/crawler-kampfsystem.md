@@ -265,3 +265,20 @@ Ziel-Leiste.
   nachschwingt. Gemessen: Gehen ~4 cm Auf und Ab, Rennen ~6 cm, seitlich 1–2 cm.
 - Die alten Schrittstöße und das Handkamera-Rauschen beim Laufen sind entfernt, übrig bleibt leichtes Atmen. Das
   Nachziehen der Kopfdrehung ist weicher (Federn 11/12 statt 17/20 rad/s).
+
+## 7. Nachschärfung (zu leicht, Teleportieren, Parier-Marker)
+
+- **Schwierigkeit zentral in `COMBAT`:** Gegnerschaden ×1,5 (`enemyDamage`), Gegnerleben ×1,6 (`enemyHealth`),
+  Gegner schneller (Ghul 4,3, Spucker 3,4, Brutalo 2,9, Schlächter 3,7 m/s), Pausen zwischen Angriffen 0,15–0,45 s,
+  35 % Folgeangriffe ohne Pause. Spieler: Schlag 18, Ausweichen 26 Ausdauer, Regeneration 34/s, Block fängt nur
+  65 % (Zweihänder 80 %) ab und kostet mehr Ausdauer, Taumeln schon ab 12 Schaden, Phiole heilt 40 und dauert 1 s.
+- **Kein Festprügeln mehr:** Nach einem Taumler ist ein Gegner 1,6 s nicht erneut unterbrechbar (`flinchCooldown`)
+  und schlägt zurück.
+- **„Teleportieren“ behoben:** Der Sprungbiss rutschte 4 m in 0,25 s flach über den Boden, die Füße sprangen
+  hinterher und er landete teils hinter dem Spieler. Jetzt: echter Sprungbogen (0,45 s), Füße planen nach der
+  Landung neu, Sprünge und Ansturm stoppen vor dem Spieler. Das Gitter der Schlachtgrube versetzt keine Gegner
+  mehr, es schließt erst, wenn die Tür frei ist.
+- **Parier-Marker:** Ring ums Fadenkreuz für den nächsten Treffer, der dich erreichen kann. Er läuft in den letzten
+  0,9 s bis zum Treffer zusammen. Im Parier-Fenster leuchtet er **golden** mit einer Raute in der Mitte, die Augen
+  des Gegners blitzen golden auf. **Rot** mit „AUSWEICHEN“ bei unblockbaren Angriffen, **weiß** bei nur blockbaren
+  (Spucke, Ansturm). Ein Pfeil zeigt die Richtung des Angreifers.

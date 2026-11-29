@@ -302,6 +302,8 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
     >
       <canvas ref="canvasRef" class="crawler__canvas" aria-label="OMGO CRAWLER – Spielfeld" />
       <div v-if="playing" class="crawler__cross"><i /><i /><i /><i /></div>
+      <!-- Parier-Marker (engine.js updateParryMark): Ring läuft bis zum Treffer zusammen, gold = jetzt parieren -->
+      <div v-if="playing" class="crawler__pm"><i class="ring" /><i class="core" /><span class="arrow" /><b class="txt" /></div>
       <div v-if="playing && hud?.charge > 0" class="crawler__charge" :class="{ full: hud.charge >= 1 }"><i :style="{ width: `${hud.charge * 100}%` }" /></div>
       <div class="crawler__hurt" :style="hurtStyle" />
       <div v-if="hurtArrow && playing" class="crawler__hurt-dir" :style="hurtArrow"><span /></div>
@@ -572,6 +574,82 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 .crawler__cross i:nth-child(2) { left: 5px; top: -1px; width: 6px; height: 2px; }
 .crawler__cross i:nth-child(3) { left: -1px; top: -11px; width: 2px; height: 6px; }
 .crawler__cross i:nth-child(4) { left: -1px; top: 5px; width: 2px; height: 6px; }
+
+/* Parier-Marker: gesteuert über --pm-on, --pm-k (0 → 1 bis zum Treffer), --pm-win (im Fenster), --pm-ang,
+   Art über data-pm am Stage-Element: parry (gold), block (weiß), danger (rot, ausweichen) */
+.crawler__pm {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translate(var(--aim-x, 0px), var(--aim-y, 0px));
+  opacity: var(--pm-on, 0);
+  pointer-events: none;
+  --pm-col: #f0f0f0;
+}
+.crawler__stage[data-pm='parry'] .crawler__pm {
+  --pm-col: #ffd84a;
+}
+.crawler__stage[data-pm='danger'] .crawler__pm {
+  --pm-col: #ff2a2a;
+}
+.crawler__pm .ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(22px + (1 - var(--pm-k, 0)) * 110px);
+  height: calc(22px + (1 - var(--pm-k, 0)) * 110px);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: calc(2px + var(--pm-win, 0) * 3px) solid var(--pm-col);
+  opacity: calc(0.35 + var(--pm-k, 0) * 0.65);
+  box-shadow: 0 0 calc(var(--pm-win, 0) * 18px) var(--pm-col);
+}
+.crawler__pm .core {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%) rotate(45deg) scale(calc(0.4 + var(--pm-win, 0) * 0.8));
+  background: var(--pm-col);
+  opacity: var(--pm-win, 0);
+  box-shadow: 0 0 14px var(--pm-col);
+}
+.crawler__pm .arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform: rotate(var(--pm-ang, 0rad));
+}
+.crawler__pm .arrow::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: -86px;
+  width: 18px;
+  height: 11px;
+  background: var(--pm-col);
+  clip-path: polygon(0 100%, 50% 0, 100% 100%);
+  opacity: 0.9;
+}
+.crawler__pm .txt {
+  position: absolute;
+  left: 0;
+  top: 40px;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: normal;
+  white-space: nowrap;
+  color: var(--pm-col);
+  text-shadow: 2px 2px 0 #000;
+}
+.crawler__stage[data-pm='danger'] .crawler__pm .txt::after {
+  content: 'AUSWEICHEN';
+}
 
 /* Aufladen des Wuchtschlags unter dem Fadenkreuz */
 .crawler__charge {

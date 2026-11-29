@@ -11,6 +11,7 @@ import { ANIMALS, addAnimal, homesWithRoom } from './animals.js'
 import { trackProgress } from './goals.js'
 import { MACHINES } from './processing.js'
 import { levelOfState } from './levels.js'
+import { HELPERS } from './helperInfo.js'
 
 export const SHOP_TABS = [
   { id: 'orders', name: 'Aufträge', icon: 'mdi-clipboard-text-outline' },
@@ -207,6 +208,17 @@ export function buyMachine(state, type) {
   if (!isAvailable(state, mc)) return levelFail(mc)
   if (spaceFor(state.inventory, type) < 1) return fail('Kein Platz im Inventar')
   if (!pay(state, mc.cost)) return fail(`Es fehlen ${missingFor(state, mc.cost).join(', ')}`)
+  addItem(state.inventory, type, 1)
+  return { ok: true }
+}
+
+/** Hofhelfer in der Werkstatt kaufen (Sprinkler, Futtertrog, Sammelkiste, Erntehelfer) */
+export function buyHelper(state, type) {
+  const h = HELPERS[type]
+  if (!h) return fail('Unbekannter Hofhelfer')
+  if (!isAvailable(state, h)) return levelFail(h)
+  if (spaceFor(state.inventory, type) < 1) return fail('Kein Platz im Inventar')
+  if (!pay(state, h.cost)) return fail(`Es fehlen ${missingFor(state, h.cost).join(', ')}`)
   addItem(state.inventory, type, 1)
   return { ok: true }
 }

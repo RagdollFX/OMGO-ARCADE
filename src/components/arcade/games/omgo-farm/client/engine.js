@@ -688,6 +688,8 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
       case 'forage':
       case 'clear':
       case 'machine-collect':
+      case 'trough-fill':
+      case 'helper-empty':
         return doTileAction(a, t)
       case 'machine':
         return onEvent('openPanel', { panel: 'machine', uid: a.uid })
@@ -793,6 +795,18 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
           particles.emit('splash', { ...c, y: 0.12 }, { n: 4 })
           waterSound = true
           soilChanged = true
+          break
+        case 'sprinkle':
+          particles.emit('splash', { ...c, y: 0.4 }, { n: 14 })
+          audio.play('water')
+          soilChanged = true
+          break
+        case 'trough':
+          particles.emit('leaf', { ...c, y: 0.3 }, { n: 6, life: [0.4, 0.8], gravity: 4 })
+          onEvent('toast', {
+            text: `${e.added} Futter eingefüllt – der Trog hat jetzt ${e.feed} Portionen.`,
+            kind: 'info',
+          })
           break
         case 'harvest': {
           const crop = CROPS[e.crop]
@@ -1079,7 +1093,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
       const before = Object.values(st.soil).filter(
         (s) => s.crop && isRipe(s.crop.id, s.crop.g),
       ).length
-      advanceDay(st, rt)
+      const helpers = advanceDay(st, rt).find((ev) => ev.type === 'helpers') ?? null
       const ripe = Object.values(st.soil).filter(
         (s) => s.crop && isRipe(s.crop.id, s.crop.g),
       ).length
@@ -1107,6 +1121,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
         ripe,
         newlyRipe: Math.max(0, ripe - before),
         products: st.animals.filter((a) => a.product).length,
+        helpers,
         forced,
       })
       setTimeout(() => {

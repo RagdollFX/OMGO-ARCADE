@@ -253,7 +253,7 @@ function onEngineEvent(type, data) {
       break
     case 'sleepEnd':
       night.summary = data
-      setTimeout(() => (night.show = false), 1700)
+      setTimeout(() => (night.show = false), data.helpers ? 2800 : 1700)
       break
     default:
   }
@@ -650,6 +650,24 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
                 · {{ night.summary.products }} Tierprodukte bereit</template
               >
             </div>
+            <div v-if="night.summary.helpers" class="night__helpers">
+              <span v-if="night.summary.helpers.watered"
+                ><v-icon size="14">mdi-sprinkler-variant</v-icon
+                >{{ night.summary.helpers.watered }} Beete gegossen</span
+              >
+              <span v-if="night.summary.helpers.fed"
+                ><v-icon size="14">mdi-barley</v-icon>{{ night.summary.helpers.fed }} Tiere
+                gefüttert</span
+              >
+              <span v-if="night.summary.helpers.collected"
+                ><v-icon size="14">mdi-egg</v-icon
+                >{{ night.summary.helpers.collected }} Tierprodukte eingesammelt</span
+              >
+              <span v-if="night.summary.helpers.harvested"
+                ><v-icon size="14">mdi-basket</v-icon>{{ night.summary.helpers.harvested }} Stück
+                geerntet</span
+              >
+            </div>
           </div>
         </div>
       </transition>
@@ -780,6 +798,20 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
   font-weight: 800;
   font-size: 13px;
   color: #7a6aa8;
+}
+.night__helpers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 14px;
+  opacity: 0.92;
+}
+.night__helpers span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .hud-level {
   display: inline-flex;

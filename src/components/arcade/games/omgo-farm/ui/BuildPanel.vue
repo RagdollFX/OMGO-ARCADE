@@ -1,4 +1,4 @@
-<!-- Bauen: Gebäude platzieren (Taler + Holz + Stein) und neue Grundstücke kaufen. Deko gibt es im Shop. -->
+<!-- Bauen: Gebäude platzieren (Taler + Holz + Stein), Geräte und Hofhelfer kaufen, neue Grundstücke. Deko gibt es im Shop. -->
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useFarmStore } from '../meta/farmStore.js'
@@ -9,6 +9,7 @@ import CostLine from './CostLine.vue'
 import { MACHINES, recipesFor } from '../shared/processing.js'
 import { canPay, isAvailable } from '../shared/economy.js'
 import { ITEMS } from '../shared/items.js'
+import { HELPERS } from '../shared/helperInfo.js'
 
 const props = defineProps({
   tab: { type: String, default: 'buildings' },
@@ -60,6 +61,19 @@ const workshop = computed(() => {
   }))
 })
 
+const helpers = computed(() => {
+  store.rev
+  return Object.entries(HELPERS).map(([type, h]) => ({
+    type,
+    ...h,
+    name: OBJECTS[type].name,
+    locked: !isAvailable(store.state, h),
+    can: canPay(store.state, h.cost) && isAvailable(store.state, h),
+    icon: store.iconOf(`helper:${type}`),
+    owned: store.state.objects.filter((o) => o.type === type).length,
+  }))
+})
+
 function buyLand(id) {
   if (store.expand(id).ok) emit('expanded', id)
 }
@@ -91,6 +105,14 @@ function buyLand(id) {
         @click="tab = 'workshop'"
       >
         <v-icon size="16">mdi-pot-steam</v-icon>Werkstatt
+      </button>
+      <button
+        type="button"
+        class="f-tab"
+        :class="{ 'f-tab--on': tab === 'helpers' }"
+        @click="tab = 'helpers'"
+      >
+        <v-icon size="16">mdi-robot-industrial</v-icon>Hofhelfer
       </button>
       <button type="button" class="f-tab" @click="emit('shop')">
         <v-icon size="16">mdi-flower</v-icon>Dekorationen
@@ -155,6 +177,35 @@ function buyLand(id) {
             class="f-btn f-btn--small f-btn--primary"
             :disabled="!m.can"
             @click="store.buyDevice(m.type)"
+          >
+            Kaufen
+          </button>
+        </div>
+      </div>
+      <div v-else-if="tab === 'helpers'" class="f-grid">
+        <div
+          v-for="h in helpers"
+          :key="h.type"
+          class="f-offer"
+          :class="{ 'f-offer--locked': h.locked }"
+        >
+          <img v-if="h.icon" :src="h.icon" alt="" class="build__icon" />
+          <div class="f-offer__info">
+            <div class="f-offer__name">
+              {{ h.name }} <span v-if="h.owned" class="f-chip">{{ h.owned }}× aufgestellt</span>
+            </div>
+            <div class="f-offer__desc">{{ h.desc }}</div>
+            <CostLine :cost="h.cost" />
+          </div>
+          <span v-if="h.locked" class="f-chip build__lock"
+            ><v-icon size="12">mdi-lock</v-icon>Level {{ h.minLevel }}</span
+          >
+          <button
+            v-else
+            type="button"
+            class="f-btn f-btn--small f-btn--primary"
+            :disabled="!h.can"
+            @click="store.buyHelperItem(h.type)"
           >
             Kaufen
           </button>

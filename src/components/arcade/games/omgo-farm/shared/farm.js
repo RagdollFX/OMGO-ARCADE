@@ -36,6 +36,18 @@ import { newDailyTasks, trackProgress } from './goals.js'
 import { machinesNewDay, jobReady, collectJob, RECIPES } from './processing.js'
 import { gainXp } from './levels.js'
 import { createOrders, refreshOrders } from './orders.js'
+import {
+  sprinklersWater,
+  waterAround,
+  troughsFeed,
+  fillTrough,
+  collectorsGather,
+  harvestersGather,
+  emptyHelper,
+  helperLabel,
+  helperPickupBlock,
+  helperStored,
+} from './helpers.js'
 
 export const DEFAULT_SETTINGS = {
   quality: 'high',
@@ -216,6 +228,7 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
     if (watered && !isRipe(s.crop.id, s.crop.g)) s.crop.g += 1
   }
   for (const s of Object.values(state.soil)) s.w = 0
+  const fed = troughsFeed(state) // Futtertröge füttern vor dem Tier-Tageswechsel
   animalsNewDay(state)
   machinesNewDay(state)
   // Junge Bäume wachsen jede Nacht eine Stufe
@@ -231,6 +244,15 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
   state.time = TIME.dayStart
   state.weatherPlan = rollWeatherPlan(rng)
   if (weatherAt(state) === 'rain') rainWaterAll(state)
+  // Hofhelfer am Morgen: Sprinkler gießen, Sammelkisten und Erntehelfer füllen sich
+  const helpers = {
+    fed,
+    watered: sprinklersWater(state),
+    collected: collectorsGather(state, rng),
+    harvested: harvestersGather(state, rng),
+  }
+  if (helpers.fed || helpers.watered || helpers.collected || helpers.harvested)
+    events.push({ type: 'helpers', ...helpers })
 
   // Über Nacht wächst im Hof etwas Unkraut nach / Steinchen tauchen auf
   const debris = state.objects.filter(
@@ -343,7 +365,11 @@ export function resolveAction(state, rt, { item, i, j, facing }) {
       return { kind: 'mine', uid: obj.uid, label: `${def.name} abbauen`, anim: 'mine' }
     if (def?.kind === 'machine' && obj.job)
       return { kind: 'none', label: `${def.name} arbeitet noch – erst leeren` }
-    if (def && ['decor', 'path', 'machine'].includes(def.kind))
+    if (def?.kind === 'helper') {
+      const block = helperPickupBlock(state, obj)
+      if (block) return { kind: 'none', label: block }
+    }
+    if (def && ['decor', 'path', 'machine', 'helper'].includes(def.kind))
       return { kind: 'pickup', uid: obj.uid, label: `${def.name} aufheben`, anim: 'mine' }
     if (soil && !soil.crop) return { kind: 'untill', label: 'Beet einebnen', anim: 'mine' }
     return { kind: 'none', label: '' }
@@ -416,6 +442,13 @@ export function resolveInteract(state, rt, i, j) {
         label: `${def.name}: ${r.name} (noch ${obj.job.d} ${obj.job.d === 1 ? 'Nacht' : 'Nächte'})`,
       }
     return { kind: 'machine', uid: obj.uid, label: `${def.name} benutzen` }
+  }
+  if (def.kind === 'helper') {
+    const label = helperLabel(state, obj)
+    if (obj.type === 'trough')
+      return { kind: 'trough-fill', uid: obj.uid, label: `${label} – befüllen`, anim: 'interact' }
+    if (helperStored(obj)) return { kind: 'helper-empty', uid: obj.uid, label, anim: 'harvest' }
+    return { kind: 'none', label }
   }
   switch (obj.type) {
     case 'house':
@@ -607,7 +640,13 @@ export function performAction(state, rt, action, ctx) {
       const o = rt.byUid.get(action.uid)
       if (!o) return fail()
       const itemId = Object.values(ITEMS).find((it) => it.object === o.type)?.id
-      if (!itemId || addItem(state.inventory, itemId, 1) > 0) return fail('Inventar voll!')
+      if (!itemId || spaceFor(state.inventory, itemId) < 1) return fail('Inventar voll!')
+      if (OBJECTS[o.type].kind === 'helper') {
+        const block = helperPickupBlock(state, o)
+        if (block) return fail(block)
+        if (o.feed) addItem(state.inventory, 'hay', o.feed) // Futter aus dem Trog zurück (als Heu)
+      }
+      addItem(state.inventory, itemId, 1)
       removeObject(state, rt, o)
       events.push(
         { type: 'pickup', ...at },
@@ -623,9 +662,36 @@ export function performAction(state, rt, action, ctx) {
       const o = objectAt(rt, i, j)
       if (o && clearable(o)) removeObject(state, rt, o)
       removeItem(state.inventory, slot.id, 1, ctx.slot)
-      addObject(state, rt, it.object, i, j, Math.floor(rng() * 4), ctx.rot ?? 0)
-      if (OBJECTS[it.object].kind !== 'machine') state.stats.decor += 1
+      const placed = addObject(state, rt, it.object, i, j, Math.floor(rng() * 4), ctx.rot ?? 0)
+      const kind = OBJECTS[it.object].kind
+      if (kind !== 'machine' && kind !== 'helper') state.stats.decor += 1
       events.push({ type: 'place', object: it.object, ...at }, { type: 'world' })
+      // Ein neuer Sprinkler gießt gleich zum ersten Mal
+      if (kind === 'helper' && waterAround(state, placed))
+        events.push({ type: 'sprinkle', ...at }, { type: 'soil' })
+      return { ok: true, events }
+    }
+    case 'trough-fill': {
+      const o = rt.byUid.get(action.uid)
+      if (!o) return fail()
+      const res = fillTrough(state, o, ctx.slot)
+      if (!res.ok) return fail(res.error)
+      events.push(
+        { type: 'pickup', ...at },
+        { type: 'trough', added: res.added, feed: res.feed, ...at },
+      )
+      return { ok: true, events }
+    }
+    case 'helper-empty': {
+      const o = rt.byUid.get(action.uid)
+      if (!o) return fail()
+      const res = emptyHelper(state, o)
+      if (!res.ok) return fail(res.error)
+      events.push(
+        { type: 'forage', ...at },
+        { type: 'gain', items: res.items, ...at },
+        ...res.events,
+      )
       return { ok: true, events }
     }
     case 'machine-collect': {

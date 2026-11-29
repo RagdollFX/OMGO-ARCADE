@@ -6,6 +6,7 @@
 import { CROPS } from './crops.js'
 import { MACHINES, RECIPES } from './processing.js'
 import { OBJECTS, TREE_DAYS } from './objects.js'
+import { HELPERS as HELPER_INFO } from './helperInfo.js'
 
 const base = {
   hoe: {
@@ -209,6 +210,19 @@ for (const [type, mc] of Object.entries(MACHINES))
     desc: `${mc.desc} Platzieren wie Deko, mit der Spitzhacke wieder aufheben.`,
   }
 
+// Hofhelfer (Automatisierung) – Kosten/Wirkung in helpers.js, hier nur als Gegenstand
+const helpers = {}
+for (const [type, h] of Object.entries(HELPER_INFO))
+  helpers[type] = {
+    name: OBJECTS[type].name,
+    cat: 'helper',
+    object: type,
+    stack: 9,
+    sell: Math.floor(h.cost.coins / 2),
+    icon: `helper:${type}`,
+    desc: `${h.desc} Platzieren wie Deko, mit der Spitzhacke wieder aufheben.`,
+  }
+
 // Setzlinge: günstig, wachsen in TREE_DAYS Nächten (ohne Gießen) zum ausgewachsenen Baum
 const SAPLINGS = {
   pine: { name: 'Tannen-Setzling', price: 12 },
@@ -260,9 +274,15 @@ for (const c of Object.values(CROPS)) {
 }
 
 export const ITEMS = Object.fromEntries(
-  Object.entries({ ...base, ...seeds, ...saplings, ...produce, ...artisan, ...machines }).map(
-    ([id, it]) => [id, { id, stack: 99, ...it }],
-  ),
+  Object.entries({
+    ...base,
+    ...seeds,
+    ...saplings,
+    ...produce,
+    ...artisan,
+    ...machines,
+    ...helpers,
+  }).map(([id, it]) => [id, { id, stack: 99, ...it }]),
 )
 
 export const CATEGORY_NAMES = {
@@ -276,6 +296,7 @@ export const CATEGORY_NAMES = {
   feed: 'Futter',
   decor: 'Dekoration',
   machine: 'Gerät',
+  helper: 'Hofhelfer',
   artisan: 'Hofprodukt',
 }
 

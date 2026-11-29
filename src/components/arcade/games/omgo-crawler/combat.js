@@ -7,18 +7,25 @@
 export const COMBAT = {
   /** Skaliert Parier- und Ausweichfenster (1 = wie geplant, >1 leichter) */
   windowScale: 1,
-  stamina: { max: 100, regen: 40, delay: 0.6, sprint: 10, slide: 15 },
-  swing: { cost: 14, power: 30 }, // × Waffengewicht^0,75 bzw. ^0,5
-  dodge: { duration: 0.45, move: 0.32, iStart: 0.05, iEnd: 0.33, cost: 22, speed: 12.5, backSpeed: 9, close: 0.12 },
-  block: { absorb: 0.75, absorb2h: 0.85, cost: 1.2, cost2h: 0.9, coneCos: 0.5, move: 0.5, breakStun: 1.0 },
+  // Schwierigkeit: Gegnerschaden und -leben gegenüber den Werten in ATTACKS/ENEMIES
+  enemyDamage: 1.5,
+  enemyHealth: 1.6,
+  /** nach einem Taumler ist ein Gegner so lange nicht erneut unterbrechbar (kein Festprügeln) */
+  flinchCooldown: 1.6,
+  /** Chance, dass ein Gegner nach einem Angriff ohne Pause nachsetzt */
+  followUp: 0.35,
+  stamina: { max: 100, regen: 34, delay: 0.7, sprint: 12, slide: 18 },
+  swing: { cost: 18, power: 34 }, // × Waffengewicht^0,75 bzw. ^0,5
+  dodge: { duration: 0.45, move: 0.32, iStart: 0.05, iEnd: 0.33, cost: 26, speed: 12.5, backSpeed: 9, close: 0.12 },
+  block: { absorb: 0.65, absorb2h: 0.8, cost: 1.5, cost2h: 1.1, coneCos: 0.5, move: 0.5, breakStun: 1.2 },
   parry: { window: 0.2, spamWindow: 0.12, spamGap: 0.4, posture: 0.35, stagger: 0.7 },
-  hitstun: { threshold: 20, time: 0.35 },
+  hitstun: { threshold: 12, time: 0.4 },
   cancelWindup: 0.4, // Anteil des Ausholens, in dem ein Schlag noch per Ausweichen abgebrochen werden kann
   posture: { regenDelay: 2, breakTime: 2.2, deathblow: 3, melee: 0.8, power: 1.6 },
-  flask: { charges: 3, max: 3, heal: 45, healTime: 0.4, drink: 0.9, move: 0.6, globs: 6 },
+  flask: { charges: 3, max: 3, heal: 40, healTime: 0.4, drink: 1.0, move: 0.5, globs: 7 },
   /** Gegner je Raum gegenüber früher, Ladung aktiver Items, Drops je Kill */
   density: 0.4,
-  lull: [0.35, 0.7], // Pause zwischen zwei Angriffen (s)
+  lull: [0.15, 0.45], // Pause zwischen zwei Angriffen (s)
 }
 
 /** Haltung je Gegnertyp. armor: wann Treffer den Gegner NICHT unterbrechen */
@@ -44,7 +51,7 @@ export const ATTACKS = {
   ghoul: {
     claw: A({ name: 'Klauenhieb', reach: 1.9, track: 0.4, hits: [{ t: 0.55, dmg: 10, range: 1.7, cone: 80, style: 'side' }], end: 1.27 }),
     double: A({ name: 'Doppelhieb', reach: 1.9, track: 0.8, hits: [{ t: 0.45, dmg: 8, range: 1.7, cone: 80, style: 'side' }, { t: 1.0, dmg: 8, range: 1.7, cone: 80, style: 'left' }], end: 1.9 }),
-    leap: A({ name: 'Sprungbiss', reach: 5.5, min: 3, max: 5.5, track: 0.6, lunge: { from: 0.6, to: 0.85, dist: 4 }, hits: [{ t: 0.8, until: 0.95, dmg: 16, range: 1.6, cone: 90, style: 'lunge' }], end: 2.2 }),
+    leap: A({ name: 'Sprungbiss', reach: 5.5, min: 3, max: 5.5, track: 0.55, lunge: { from: 0.55, to: 1.0, dist: 4, hop: 0.7 }, hits: [{ t: 0.85, until: 1.05, dmg: 16, range: 1.6, cone: 90, style: 'lunge' }], end: 2.25 }),
   },
   spitter: {
     spit: A({ name: 'Spucke', reach: 17, min: 2.5, track: 0.65, parry: false, hits: [{ t: 0.7, dmg: 12, projectile: { speed: 10, spread: [0] }, style: 'spit' }], end: 1.35 }),

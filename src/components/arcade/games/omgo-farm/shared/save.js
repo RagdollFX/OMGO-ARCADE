@@ -10,6 +10,7 @@ import { RECIPES, MAX_BATCH } from './processing.js'
 import { REGION_BY_ID, regionAt, W, H } from './world.js'
 import { createFarmState, DEFAULT_SETTINGS } from './farm.js'
 import { estimateXp } from './levels.js'
+import { HELPERS } from './helperInfo.js'
 import { createOrders, refreshOrders, sanitizeOrders } from './orders.js'
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -22,6 +23,28 @@ function sanitizeJob(type, job) {
   const r = isObj(job) ? RECIPES[job.r] : null
   if (!r || r.machine !== type) return null
   return { r: job.r, n: int(job.n, 1, 1, MAX_BATCH), d: int(job.d, 0, 0, r.nights) }
+}
+
+/** Hofhelfer: Futter (Trog), Inhalt und offene XP (Sammelkiste/Erntehelfer) prüfen */
+function sanitizeHelper(o) {
+  const h = HELPERS[o.type]
+  const out = {}
+  if (o.type === 'trough') out.feed = int(o.feed, 0, 0, h.capacity)
+  if (h.capacity && o.type !== 'trough' && isObj(o.store)) {
+    let room = h.capacity
+    const store = {}
+    for (const [id, n] of Object.entries(o.store)) {
+      const k = Math.min(room, int(n, 0, 0))
+      if (!ITEMS[id] || k <= 0) continue
+      store[id] = k
+      room -= k
+    }
+    if (Object.keys(store).length) {
+      out.store = store
+      out.xp = int(o.xp, 0, 0, 100000)
+    }
+  }
+  return out
 }
 
 // Migrationen: version → Funktion(raw) die raw auf version + 1 hebt
@@ -132,6 +155,7 @@ export function loadSave(raw) {
           ? { g: int(o.g, 0, 0, TREE_DAYS - 1) }
           : {}),
         ...(OBJECTS[o.type].kind === 'machine' ? { job: sanitizeJob(o.type, o.job) } : {}),
+        ...(OBJECTS[o.type].kind === 'helper' ? sanitizeHelper(o) : {}),
       }))
   }
   // Farmhaus und Stand müssen immer existieren (neue uid, falls die alte belegt ist)

@@ -1,7 +1,7 @@
 // Objekttypen der Welt: Natur, Gebäude und Dekorationen. Instanzen liegen in state.objects als
 // { uid, type, i, j, v (Variante), rot (0…3), hp }. (i, j) ist das Feld oben links der Grundfläche.
 //
-//   kind      tree | stump | bush | rock | log | weed | flower | forage | building | decor | path | machine
+//   kind      tree | stump | bush | rock | log | weed | flower | forage | building | decor | path | machine | helper
 //   size      Grundfläche [Breite x, Tiefe z] in Feldern
 //   block     Kollision: 'circle' (r) | 'box' (inset) | null (begehbar)
 //   tool      Werkzeug zum Abbauen, hp = Treffer (Stufe 1), drops = [[itemId, min, max]]
@@ -227,12 +227,33 @@ export const OBJECTS = {
   oilpress: { kind: 'machine', name: 'Ölpresse', size: [1, 1], block: 'circle', r: 0.34 },
   oven: { kind: 'machine', name: 'Steinofen', size: [1, 1], block: 'box', inset: 0.1 },
   loom: { kind: 'machine', name: 'Webstuhl', size: [1, 1], block: 'box', inset: 0.14 },
+
+  // ---------- Hofhelfer (Automatisierung, shared/helpers.js) ----------
+  sprinkler: { kind: 'helper', name: 'Sprinkler', size: [1, 1], block: 'circle', r: 0.14 },
+  'sprinkler-2': {
+    kind: 'helper',
+    name: 'Qualitäts-Sprinkler',
+    size: [1, 1],
+    block: 'circle',
+    r: 0.16,
+  },
+  'sprinkler-3': {
+    kind: 'helper',
+    name: 'Turbo-Sprinkler',
+    size: [1, 1],
+    block: 'circle',
+    r: 0.18,
+  },
+  trough: { kind: 'helper', name: 'Futtertrog', size: [1, 1], block: 'box', inset: 0.12 },
+  collector: { kind: 'helper', name: 'Sammelkiste', size: [1, 1], block: 'box', inset: 0.16 },
+  harvester: { kind: 'helper', name: 'Erntehelfer', size: [1, 1], block: 'circle', r: 0.24 },
 }
 
 export const isNature = (type) =>
   ['tree', 'stump', 'bush', 'rock', 'log', 'weed', 'flower', 'forage'].includes(OBJECTS[type]?.kind)
 export const isBuilding = (type) => OBJECTS[type]?.kind === 'building'
-export const isPlaceable = (type) => ['decor', 'path', 'machine'].includes(OBJECTS[type]?.kind)
+export const isPlaceable = (type) =>
+  ['decor', 'path', 'machine', 'helper'].includes(OBJECTS[type]?.kind)
 export const isMachine = (type) => OBJECTS[type]?.kind === 'machine'
 
 // ---------- Junge Bäume (aus Setzlingen) ----------
