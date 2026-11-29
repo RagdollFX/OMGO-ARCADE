@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ATTACKS, attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, PATTERNS, postureFor, regenStamina, resolveHit, swingCost,
+  ATTACKS, attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, PATTERNS, postureDamage, postureFor, regenStamina, resolveHit, swingCost,
 } from '../../src/components/arcade/games/omgo-crawler/combat.js'
 import { ENEMIES } from '../../src/components/arcade/games/omgo-crawler/config.js'
 
@@ -101,6 +101,55 @@ test('Pose: Ausholen steigt bis zum Treffer, unblockbar leuchtet', () => {
   assert.ok(attackPose(o, 2.1).strike < 0.1)
   assert.equal(attackPose(buildAttack('brute', 'stomp'), 0.5).danger, true)
   assert.equal(attackPose(o, 0.5).danger, false)
+})
+
+test('Parade gilt auch nach frühem Loslassen (im Fenster), Block nicht', () => {
+  const latched = (pressedBefore) => resolveHit({ ...base, latched: true, blockStart: base.now - pressedBefore }, claw, hit).result
+  assert.equal(latched(0.15), 'parry', 'angetippt und losgelassen, Treffer noch im Fenster')
+  assert.equal(latched(0.3), 'hit', 'Fenster vorbei: losgelassen schützt nicht')
+  const spit = buildAttack('spitter', 'spit')
+  assert.equal(resolveHit({ ...base, latched: true, blockStart: base.now - 0.1 }, spit, spit.hits[0]).result, 'hit', 'nicht parierbar: losgelassen kein Block')
+})
+
+test('Blocken ist keine Falle: volle Ausdauer hält eine Brutalo-Kombo, Boss-Kombos brechen die Deckung', () => {
+  const cost = (type, id) => buildAttack(type, id).hits.reduce((s, h) => s + h.dmg * COMBAT.enemyDamage * COMBAT.block.cost, 0)
+  assert.ok(cost('brute', 'sweep') < COMBAT.stamina.max, 'Schwungkombo blockbar')
+  assert.ok(cost('brute', 'overhead') < COMBAT.stamina.max * 0.7)
+  assert.ok(cost('butcher', 'cleaver3') > COMBAT.stamina.max, 'Beil-Kombo bricht die Deckung')
+})
+
+test('Gegner rücken beim Ausholen nach, Gegenwehr gegen Spam', () => {
+  for (const [type, list] of Object.entries(ATTACKS)) {
+    for (const a of Object.values(list)) {
+      const melee = a.hits.length && !a.lunge && a.hits.every((h) => !h.projectile && h.range < 5)
+      if (melee) assert.ok(a.steps?.length, `${type}.${a.id} rückt nicht nach`)
+    }
+    assert.ok(ATTACKS[type][PATTERNS[type].counter]?.counter, `${type}: Gegenwehr fehlt`)
+  }
+  const b = buildAttack('brute', 'sweep')
+  assert.equal(b.steps.length, 2)
+  assert.ok(b.steps[0].to <= b.hits[0].t, 'Schritt endet vor dem Treffer')
+  assert.equal(buildAttack('brute', 'sweep', { elite: true }).steps.length, 3, 'Elite-Zusatzhieb rückt auch nach')
+})
+
+test('Haltung: leichte Schläge brechen sie nicht im Vorbeigehen, Paraden schon', () => {
+  const axeHit = 58 * 0.5
+  assert.ok(postureDamage(axeHit, 1) * 2 < postureFor('ghoul').max, 'zwei Axthiebe brechen keinen Ghul')
+  assert.ok(postureDamage(118 * 0.5, 2.3) * 4 < postureFor('butcher').max, 'vier Hammerschläge brechen keinen Schlächter')
+  assert.ok(Math.ceil(1 / COMBAT.parry.posture) <= 3, 'drei Paraden brechen jede Haltung')
+  assert.equal(interrupts('late', { winding: true, windK: 0.3 }), true)
+  assert.equal(interrupts('late', { winding: true, windK: 0.7 }), false, 'spätes Ausholen nicht unterbrechbar')
+})
+
+test('Erholung skalierbar, Bestrafungsfenster bleibt', () => {
+  const old = COMBAT.recovery
+  COMBAT.recovery = 0.5
+  for (const list of Object.values(ATTACKS)) for (const a of Object.values(list)) {
+    if (!a.hits.length) continue
+    const b = buildAttack(a.type, a.id)
+    assert.ok(b.end - Math.max(...b.hits.map((h) => h.until ?? h.t)) >= 0.4, `${a.type}.${a.id}`)
+  }
+  COMBAT.recovery = old
 })
 
 test('Ausdauer, Haltung, Hyper-Armor', () => {

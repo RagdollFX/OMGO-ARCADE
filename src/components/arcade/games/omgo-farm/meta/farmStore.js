@@ -39,6 +39,7 @@ import {
   buyHelper,
 } from '../shared/economy.js'
 import { startJob, cancelJob, RECIPES } from '../shared/processing.js'
+import { emptyHelper, upgradeQuarry } from '../shared/helpers.js'
 import { moveSlot, quickMove } from '../shared/inventory.js'
 import { ITEMS } from '../shared/items.js'
 import { REGION_BY_ID } from '../shared/world.js'
@@ -319,6 +320,24 @@ export const useFarmStore = defineStore('omgo-farm', () => {
   }
   const cancelProcess = (uid) => result(cancelJob(state.value, uid), 'Zutaten zurückgenommen')
 
+  const objectByUid = (uid) => state.value.objects.find((o) => o.uid === uid) ?? null
+  /** Steinbruch leeren: Stein ins Inventar, XP gutschreiben */
+  function collectQuarry(uid) {
+    const o = objectByUid(uid)
+    if (!o) return result({ ok: false, error: 'Diesen Steinbruch gibt es nicht mehr.' })
+    const res = emptyHelper(state.value, o)
+    if (res.ok) {
+      addFeed(res.items)
+      handleEvents(res.events)
+    }
+    return result(res)
+  }
+  /** Aufgestellten Steinbruch ausbauen */
+  function improveQuarry(uid) {
+    const res = upgradeQuarry(state.value, objectByUid(uid))
+    return result(res, res.ok ? `Steinbruch auf Stufe ${res.tier} ausgebaut!` : null)
+  }
+
   function move(from, to, amount = null) {
     if (moveSlot(state.value.inventory, from, to, amount)) touch()
   }
@@ -376,6 +395,8 @@ export const useFarmStore = defineStore('omgo-farm', () => {
     buyHelperItem,
     process,
     cancelProcess,
+    collectQuarry,
+    improveQuarry,
     move,
     quick,
     select,

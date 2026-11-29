@@ -3,7 +3,7 @@
 import { CROP_LIST } from './crops.js'
 import { BUILDINGS } from './economy.js'
 import { MACHINES } from './processing.js'
-import { HELPERS } from './helperInfo.js'
+import { HELPERS, QUARRY_LIMITS } from './helperInfo.js'
 import { OBJECTS } from './objects.js'
 import { REGIONS } from './world.js'
 import { orderSlots } from './orders.js'
@@ -23,6 +23,9 @@ export function unlocksAt(level) {
   for (const [type, h] of Object.entries(HELPERS))
     if ((h.minLevel ?? 1) === level)
       out.push({ kind: 'helper', name: OBJECTS[type].name, icon: `helper:${type}` })
+  for (const [l, k] of QUARRY_LIMITS)
+    if (l === level && k > 1)
+      out.push({ kind: 'helper', name: `${k}. Steinbruch`, icon: 'helper:quarry' })
   for (const r of REGIONS)
     if (r.cost && (r.minLevel ?? 1) === level)
       out.push({ kind: 'land', name: r.name, icon: null, mdi: 'mdi-map-plus' })

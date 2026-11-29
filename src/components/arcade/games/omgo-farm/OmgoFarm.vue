@@ -36,6 +36,7 @@ import BuildPanel from './ui/BuildPanel.vue'
 import GoalsPanel from './ui/GoalsPanel.vue'
 import AnimalsPanel from './ui/AnimalsPanel.vue'
 import MachinePanel from './ui/MachinePanel.vue'
+import QuarryPanel from './ui/QuarryPanel.vue'
 import PauseMenu from './ui/PauseMenu.vue'
 import FarmBanner from './ui/FarmBanner.vue'
 import inventoryIcon from './ui/art/sprites/inventory.png'
@@ -78,12 +79,13 @@ const PANELS = {
   goals: { title: 'Aufgaben', icon: goalsIcon, comp: GoalsPanel, key: 'J' },
   animals: { title: 'Tiere', icon: animalsIcon, comp: AnimalsPanel },
   machine: { title: 'Gerät', icon: buildIcon, comp: MachinePanel },
+  quarry: { title: 'Steinbruch', icon: buildIcon, comp: QuarryPanel },
 }
 const panelProps = computed(() => {
   const d = store.ui.panelData ?? {}
   if (store.ui.panel === 'shop') return { tab: d.tab ?? 'orders' }
   if (store.ui.panel === 'build') return { tab: d.tab ?? 'buildings', region: d.region ?? null }
-  if (store.ui.panel === 'animals' || store.ui.panel === 'machine') return { uid: d.uid ?? null }
+  if (['animals', 'machine', 'quarry'].includes(store.ui.panel)) return { uid: d.uid ?? null }
   return {}
 })
 
@@ -191,6 +193,12 @@ function startPlacement(type) {
   closePanel()
   engine.value?.startPlacement(type)
   store.toast('Wähle einen freien Platz für dein Gebäude.', 'info')
+}
+
+/** Steinbruch geleert oder ausgebaut: Modell (Stufe) und Vorrat-Anzeige aktualisieren, Fenster bleibt offen */
+function onQuarryChanged() {
+  engine.value?.refresh('world')
+  engine.value?.playSound('pickup')
 }
 
 /** Gerät befüllt/abgebrochen: Darstellung (Dampf, Anzeige) aktualisieren */
@@ -559,6 +567,7 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
                 "
                 @expanded="closePanel"
                 @processed="onProcessed"
+                @changed="onQuarryChanged"
               />
             </div>
           </section>
@@ -666,6 +675,10 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
               <span v-if="night.summary.helpers.harvested"
                 ><v-icon size="14">mdi-basket</v-icon>{{ night.summary.helpers.harvested }} Stück
                 geerntet</span
+              >
+              <span v-if="night.summary.helpers.quarried"
+                ><v-icon size="14">mdi-pickaxe</v-icon>{{ night.summary.helpers.quarried }} Stein im
+                Steinbruch</span
               >
             </div>
           </div>

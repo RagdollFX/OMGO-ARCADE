@@ -22,7 +22,7 @@ import { computeStats, unlockedItems } from './items.js'
 import { createItemSystem } from './itemsys.js'
 import { createRunLog, enemySource } from './telemetry.js'
 import { createBodyRig } from './bodyrig.js'
-import { attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, postureDamage, postureFor, regenStamina, resolveHit, swingCost } from './combat.js'
+import { ATTACKS, attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, PATTERNS, postureDamage, postureFor, regenStamina, resolveHit, swingCost } from './combat.js'
 
 const MAX_CORPSES = 26
 const CRATE_TYPES = new Set(['health', 'shells', 'nails', 'nailgun'])
@@ -168,7 +168,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     player.healT = 0
     guard.held = guard.active = false
     guard.start = -99
-    guard.lastRelease = null
+    guard.lastRelease = guard.prevRelease = null
   }
   resetCombatState()
   player.flask = { charges: COMBAT.flask.charges, max: COMBAT.flask.max, fill: 0 }
@@ -469,7 +469,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (e.removed) return
     dmg = items.modifyDamage(e, dmg)
     // Todesstoß: Haltung gebrochen → der nächste Nahkampftreffer zählt dreifach
-    if (e.broken && e.alive && w?.melee) {
+    const deathblow = e.broken && e.alive && w?.melee
+    if (deathblow) {
       dmg *= COMBAT.posture.deathblow
       e.broken = false
       e.stun = Math.min(e.stun ?? 0, 0.3)
@@ -487,7 +488,11 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (e.alive) e.state = 'chase'
     // physikalische Treffer-Reaktion: Kraftstoß am Trefferpunkt (Drehmoment durch die Kette, Gleichgewicht)
     if (e.alive) hitReact(e, partName, point, dir, w.melee ? 2.4 * (w.weight ?? 1) : 0.35 + dmg * 0.035)
-    const res = woundPart(e, partName, point, dir, kind, dmg, w.limbMult, cutNormal)
+    // Schwere Gegner (Brutalo, Elite, Boss) verlieren den Kopf nur per Todesstoß oder schwer verwundet – sonst endete
+    // jeder Kampf nach zwei, drei Kopftreffern, egal wie viel Leben sie haben (Simulator: Hammer-Spam tötete Brutalos in 3 s)
+    const heavy = e.def.boss || e.elite || e.type === 'brute'
+    const limbMult = partName === 'head' && heavy && !deathblow && e.hp > e.maxHp * COMBAT.headGuard ? w.limbMult * 0.3 : w.limbMult
+    const res = woundPart(e, partName, point, dir, kind, dmg, limbMult, cutNormal)
     // Blut: Austritt nach hinten, Rückspritzer, Nebel
     blood.spray(point, dir, Math.round(10 + dmg * 0.9), 3.6, 0.35)
     blood.spray(point, tmpV.copy(dir).negate().add(up).normalize(), Math.round(5 + dmg * 0.3), 2.2, 0.55)
@@ -968,8 +973,12 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       if (!e.broken) {
         e.posture -= postureDamage(dmg, wt, melee.power)
         const spitting = !!e.atk?.hits.some((h) => h.projectile)
+        // Gegenwehr: mehrere Treffer kurz hintereinander → der Gegner schlägt sofort zurück (kein Festprügeln)
+        e.hitLog = (e.hitLog ?? []).filter((t) => time - t < COMBAT.counter.window)
+        e.hitLog.push(time)
+        if (e.hitLog.length >= COMBAT.counter.hits && !e.atk?.counter) e.counterAt = time
         if (e.posture <= 0) breakPosture(e)
-        else if (interrupts(e.armor, { winding: !!e.atk, spitting }) && time >= (e.flinchUntil ?? 0)) {
+        else if (interrupts(e.armor, { winding: !!e.atk, spitting, windK: e.atkPose?.wind ?? 0 }) && !e.atk?.counter && time >= (e.flinchUntil ?? 0)) {
           // Taumeln – danach eine Weile nicht erneut unterbrechbar: kein Festprügeln, der Gegner schlägt zurück
           e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 1.4 + 1.2 * wt)
           e.stun = Math.max(e.stun ?? 0, 0.18 + 0.1 * wt)
@@ -1407,6 +1416,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (canGuard && !guard.active) {
       if (melee.phase === 'recover') resetMelee()
       guard.active = true
+      guard.prevRelease = guard.lastRelease
       guard.start = time
     } else if (!canGuard && guard.active) {
       guard.active = false
@@ -1509,7 +1519,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     dodgeT: player.dodgeT,
     blocking: guard.active,
     blockStart: guard.start,
-    lastBlockRelease: guard.lastRelease,
+    // Release vor dem aktuellen Drücken (Spam-Erkennung); losgelassen im Parier-Fenster zählt noch für die Parade
+    lastBlockRelease: guard.prevRelease ?? null,
+    latched: !guard.active && guard.lastRelease != null && guard.lastRelease >= guard.start && player.stunT <= 0 && !(player.dodgeT >= 0) && time - guard.start <= COMBAT.parry.window * COMBAT.windowScale,
     stamina: player.stamina,
     twoHanded: !!meleeWeapon().twoHanded,
   })
@@ -1765,6 +1777,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         updateEnemyAttack(e, dt, dx, dz, dist, toPlayer, legs)
         continue
       }
+      // Gegenwehr nach mehreren Treffern: sofort, mit Hyper-Armor (combat.js COMBAT.counter)
+      const counterId = PATTERNS[e.type]?.counter
+      if (counterId && e.counterAt != null && time - e.counterAt < COMBAT.counter.expire && dist < ATTACKS[e.type][counterId].reach) {
+        e.counterAt = null
+        e.hitLog = []
+        startEnemyAttack(e, counterId)
+        updateEnemyAttack(e, dt, dx, dz, dist, toPlayer, legs)
+        continue
+      }
       e.lull -= dt
       if (e.lull <= 0 && sees && !(def.ranged && e.parts.head.severed)) {
         const id = nextAttack(e.type, e.pat, dist, time)
@@ -1849,16 +1870,25 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     }
     const ox = e.x
     const oz = e.z
-    if (a.lunge && t > a.lunge.from && before < a.lunge.to) {
-      const k = (Math.min(t, a.lunge.to) - Math.max(before, a.lunge.from)) / (a.lunge.to - a.lunge.from)
-      let step = a.lunge.dist * k
-      // vor dem Spieler stoppen statt durch ihn hindurch (sonst landet der Gegner hinter ihm)
+    // vor dem Spieler stoppen statt durch ihn hindurch (sonst landet der Gegner hinter ihm)
+    const stopBefore = (step) => {
       const pdx = player.x - e.x
       const pdz = player.z - e.z
       const along = pdx * Math.sin(e.yaw) + pdz * Math.cos(e.yaw)
       const across = Math.abs(pdx * Math.cos(e.yaw) - pdz * Math.sin(e.yaw))
       const minD = e.radius + PLAYER.radius + 0.25
-      if (along > 0 && across < minD + 0.3) step = Math.min(step, Math.max(0, along - minD))
+      return along > 0 && across < minD + 0.3 ? Math.min(step, Math.max(0, along - minD)) : step
+    }
+    // Nachrücken beim Ausholen: wer nur rückwärts läuft, wird trotzdem erreicht
+    for (const st of a.steps ?? []) {
+      if (!(t > st.from && before < st.to)) continue
+      const k = (Math.min(t, st.to) - Math.max(before, st.from)) / (st.to - st.from)
+      const step = stopBefore(st.dist * k * (legs < 2 ? 0.4 : 1))
+      if (step > 0.001) [e.x, e.z] = moveWithProps(e.x, e.z, e.x + Math.sin(e.yaw) * step, e.z + Math.cos(e.yaw) * step, e.radius * 0.8)
+    }
+    if (a.lunge && t > a.lunge.from && before < a.lunge.to) {
+      const k = (Math.min(t, a.lunge.to) - Math.max(before, a.lunge.from)) / (a.lunge.to - a.lunge.from)
+      const step = stopBefore(a.lunge.dist * k)
       // Sprungbogen: Körper hebt ab, die Füße planen nach der Landung neu (kein Nachrutschen)
       if (a.lunge.hop) {
         const p = Math.min(1, Math.max(0, (t - a.lunge.from) / (a.lunge.to - a.lunge.from)))
@@ -1945,7 +1975,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       let tt = (h.t - e.atkT) / ws
       if (h.projectile) tt += Math.max(0, d - 0.5) / h.projectile.speed / ws
       else {
-        const lungeReach = a.lunge ? a.lunge.dist : 0
+        const lungeReach = (a.lunge ? a.lunge.dist : 0) + (a.steps ?? []).reduce((s, st) => s + (st.from >= e.atkT || st.to > e.atkT ? st.dist : 0), 0)
         if (d > h.range + PLAYER.radius + lungeReach + 1.2) continue
         if (h.cone < 360 && d > 0.3 && (dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)) / d < Math.cos(Math.min(Math.PI, ((h.cone / 2 + 25) * Math.PI) / 180))) continue
       }
@@ -2606,6 +2636,19 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       get enemies() {
         return enemies
       },
+      get projectiles() {
+        return projectiles
+      },
+      get world() {
+        return world
+      },
+      cloth,
+      life,
+      get time() {
+        return time
+      },
+      /** nächster Treffer laut Parier-Marker (für Tests und den Kampf-Simulator) */
+      threat: incomingThreat,
       items,
       hitEnemy,
       resolveOverkill,

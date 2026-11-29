@@ -11,7 +11,7 @@ import { ANIMALS, addAnimal, homesWithRoom } from './animals.js'
 import { trackProgress } from './goals.js'
 import { MACHINES } from './processing.js'
 import { levelOfState } from './levels.js'
-import { HELPERS } from './helperInfo.js'
+import { HELPERS, QUARRY_LIMITS, isQuarry, quarriesOwned, quarryLimit } from './helperInfo.js'
 
 export const SHOP_TABS = [
   { id: 'orders', name: 'Aufträge', icon: 'mdi-clipboard-text-outline' },
@@ -216,7 +216,16 @@ export function buyMachine(state, type) {
 export function buyHelper(state, type) {
   const h = HELPERS[type]
   if (!h) return fail('Unbekannter Hofhelfer')
+  if (h.upgradeOf) return fail('Diese Stufe entsteht durch Ausbau am aufgestellten Steinbruch')
   if (!isAvailable(state, h)) return levelFail(h)
+  if (isQuarry(type) && quarriesOwned(state) >= quarryLimit(levelOfState(state))) {
+    const more = QUARRY_LIMITS.find(([, k]) => k > quarriesOwned(state))
+    return fail(
+      more
+        ? `Mehr Steinbrüche ab Farm-Level ${more[0]}`
+        : 'Du hast schon die höchste Zahl an Steinbrüchen',
+    )
+  }
   if (spaceFor(state.inventory, type) < 1) return fail('Kein Platz im Inventar')
   if (!pay(state, h.cost)) return fail(`Es fehlen ${missingFor(state, h.cost).join(', ')}`)
   addItem(state.inventory, type, 1)

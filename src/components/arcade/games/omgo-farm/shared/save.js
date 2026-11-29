@@ -30,6 +30,7 @@ function sanitizeHelper(o) {
   const h = HELPERS[o.type]
   const out = {}
   if (o.type === 'trough') out.feed = int(o.feed, 0, 0, h.capacity)
+  if (h.quarry && o.d !== undefined) out.d = int(o.d, h.quarry.every, 0, h.quarry.every)
   if (h.capacity && o.type !== 'trough' && isObj(o.store)) {
     let room = h.capacity
     const store = {}

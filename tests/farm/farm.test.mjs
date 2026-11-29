@@ -547,3 +547,111 @@ test('Spielstand: ungültige Geräte-Aufträge werden verworfen', () => {
   assert.equal(state.objects.find((o) => o.uid === 9999).job, null)
   assert.deepEqual(state.objects.find((o) => o.uid === 9998).job, { r: 'flour', n: 5, d: 1 })
 })
+
+test('Steinbruch: kaufen (Level + Höchstzahl), aufstellen, liefern, voll, ausbauen, speichern', async () => {
+  const { buyHelper } =
+    await import('../../src/components/arcade/games/omgo-farm/shared/economy.js')
+  const { HELPERS, quarryLimit } =
+    await import('../../src/components/arcade/games/omgo-farm/shared/helperInfo.js')
+  const { emptyHelper, upgradeQuarry, quarryInfo } =
+    await import('../../src/components/arcade/games/omgo-farm/shared/helpers.js')
+  const { resolveInteract } =
+    await import('../../src/components/arcade/games/omgo-farm/shared/farm.js')
+  const { s, rt } = farm()
+  s.coins = 20000
+  addItem(s.inventory, 'wood', 99)
+
+  // Level 1: noch gesperrt; Kauf kostet keinen Stein; Ausbaustufen gibt es nicht im Shop
+  assert.equal(buyHelper(s, 'quarry').ok, false)
+  s.xp = xpForLevel(2)
+  assert.equal(HELPERS.quarry.cost.stone, 0)
+  assert.ok(buyHelper(s, 'quarry').ok)
+  assert.equal(buyHelper(s, 'quarry').ok, false, 'Level 2: höchstens einer')
+  assert.equal(buyHelper(s, 'quarry-2').ok, false)
+  assert.equal(quarryLimit(5), 2)
+
+  // Aufstellen auf 2×2 Feldern
+  s.selected = s.inventory.slots.findIndex((x) => x?.id === 'quarry')
+  let spot = null
+  for (let j = 4; j < 19 && !spot; j++)
+    for (let i = 4; i < 22 && !spot; i++) if (canPlace(s, rt, 'quarry', i, j)) spot = [i, j]
+  assert.ok(spot)
+  const [i, j] = spot
+  assert.ok(act(s, rt, 'quarry', i, j).res.ok)
+  const q = objectAt(rt, i + 1, j + 1)
+  assert.equal(q?.type, 'quarry', 'belegt alle vier Felder')
+  assert.equal(resolveInteract(s, rt, i, j).kind, 'quarry')
+
+  // Stufe 1: nach 3 Nächten 10 Stein, dann wieder 3 Nächte
+  const night = () => {
+    const ev = advanceDay(s, rt, createRng(5))
+    rebuildRuntime(s, rt)
+    return ev.find((e) => e.type === 'helpers')?.quarried ?? 0
+  }
+  assert.equal(night() + night(), 0)
+  assert.equal(night(), 10)
+  assert.equal(quarryInfo(s, q).days, 3)
+  // voller Vorrat (20) pausiert und lässt sich nicht aufheben
+  ;(night(), night(), night())
+  assert.equal(quarryInfo(s, q).stored, 20)
+  assert.ok(quarryInfo(s, q).full)
+  assert.equal(night() + night() + night(), 0, 'voll: keine Lieferung')
+  assert.equal(resolveAction(s, rt, { item: 'pickaxe', i, j, facing: [0, 1] }).kind, 'none')
+
+  // Leeren: Stein ins Inventar, zählt nicht als Ernte; danach liefert er in der nächsten Nacht
+  const stoneBefore = countItem(s.inventory, 'stone')
+  const harvested = s.stats.harvested
+  const res = emptyHelper(s, q)
+  assert.ok(res.ok)
+  assert.equal(countItem(s.inventory, 'stone'), stoneBefore + 20)
+  assert.equal(s.stats.harvested, harvested)
+  assert.ok(!res.events.some((e) => e.type === 'task' && e.task.type === 'harvest'))
+  assert.equal(night(), 10, 'wartete schon – liefert sofort wieder')
+
+  // Ausbau: Level-Sperre, dann Stufe 2 (Vorrat bleibt, Countdown höchstens 2)
+  assert.equal(upgradeQuarry(s, q).ok, false)
+  s.xp = xpForLevel(5)
+  const coins = s.coins
+  assert.ok(upgradeQuarry(s, q).ok)
+  assert.equal(q.type, 'quarry-2')
+  assert.equal(s.coins, coins - HELPERS['quarry-2'].cost.coins)
+  assert.equal(quarryInfo(s, q).stored, 10)
+  assert.ok(q.d <= 2)
+  // Stufe 3 braucht Level 9 und 20 Stein
+  s.xp = xpForLevel(9)
+  removeItem(s.inventory, 'stone', countItem(s.inventory, 'stone'))
+  assert.equal(upgradeQuarry(s, q).ok, false, 'ohne Stein')
+  addItem(s.inventory, 'stone', 20)
+  addItem(s.inventory, 'wood', 60)
+  assert.ok(upgradeQuarry(s, q).ok)
+  assert.equal(q.type, 'quarry-3')
+  assert.equal(quarryInfo(s, q).next, null)
+  assert.equal(upgradeQuarry(s, q).ok, false)
+
+  // Höheres Level: weitere Steinbrüche (aufgestellte Ausbaustufen zählen mit)
+  addItem(s.inventory, 'wood', 60)
+  assert.ok(buyHelper(s, 'quarry').ok)
+  assert.ok(buyHelper(s, 'quarry').ok)
+  assert.equal(buyHelper(s, 'quarry').ok, false, 'Level 9: höchstens drei')
+
+  // Spielstand: Stufe, Vorrat und Countdown bleiben; kaputte Werte werden begrenzt
+  const loaded = loadSave(serialize(s, {})).state.objects.find((o) => o.uid === q.uid)
+  assert.equal(loaded.type, 'quarry-3')
+  assert.deepEqual(loaded.store, q.store)
+  assert.equal(loaded.d, q.d)
+  q.d = 99
+  q.store = { stone: 500 }
+  const fixed = loadSave(serialize(s, {})).state.objects.find((o) => o.uid === q.uid)
+  assert.equal(fixed.d, HELPERS['quarry-3'].quarry.every)
+  assert.equal(fixed.store.stone, HELPERS['quarry-3'].capacity)
+
+  // Aufgehobener Steinbruch behält seine Stufe als Gegenstand
+  emptyHelper(s, q)
+  q.store = {}
+  rebuildRuntime(s, rt)
+  const pick = act(s, rt, 'pickaxe', i, j)
+  assert.equal(pick.a.kind, 'pickup')
+  assert.ok(pick.res.ok)
+  assert.equal(countItem(s.inventory, 'quarry-3'), 1)
+  assert.ok(ITEMS['quarry-3'].sell > ITEMS.quarry.sell)
+})

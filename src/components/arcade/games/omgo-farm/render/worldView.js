@@ -11,6 +11,7 @@ import { OBJECTS, treeScale } from '../shared/objects.js'
 import { stageOf } from '../shared/crops.js'
 import { RECIPES, jobReady } from '../shared/processing.js'
 import { ITEMS } from '../shared/items.js'
+import { isQuarry } from '../shared/helperInfo.js'
 import {
   REGIONS,
   regionAt,
@@ -146,8 +147,10 @@ export function createWorldView({ scene, library, materials, ground, getState, r
         const box = asset.box.clone().applyMatrix4(m)
         proxies.push({ uid: o.uid, box, i: o.i, j: o.j, w, d })
       }
-      if (def.kind === 'machine' && asset)
+      // Steinbrüche laufen bei den Geräten mit: Staub beim Graben, schwebender Stein bei Vorrat
+      if ((def.kind === 'machine' || isQuarry(o.type)) && asset)
         machineList.push({
+          quarry: isQuarry(o.type),
           uid: o.uid,
           x: cx,
           z: cz,
@@ -177,10 +180,13 @@ export function createWorldView({ scene, library, materials, ground, getState, r
     const alive = new Set()
     for (const m of machineList) {
       const o = rt.byUid.get(m.uid)
-      m.state = !o?.job ? 'idle' : jobReady(o) ? 'ready' : 'work'
+      if (m.quarry) {
+        const n = Object.values(o?.store ?? {}).reduce((a, b) => a + b, 0)
+        m.state = !o ? 'idle' : n > 0 ? 'ready' : 'work'
+      } else m.state = !o?.job ? 'idle' : jobReady(o) ? 'ready' : 'work'
       if (m.state === 'work') machineLights.push(...m.lights)
       if (m.state !== 'ready') continue
-      const out = RECIPES[o.job.r].out
+      const out = m.quarry ? 'stone' : RECIPES[o.job.r].out
       alive.add(m.uid)
       const cur = indicators.get(m.uid)
       if (cur?.item === out) {
@@ -213,7 +219,10 @@ export function createWorldView({ scene, library, materials, ground, getState, r
     if (steamT > 0) return
     steamT = 0.45
     for (const m of machineList) {
-      if (m.state === 'work') {
+      if (m.state === 'work' && m.quarry) {
+        if (Math.random() < 0.25)
+          particles.emit('dust', { x: m.x - 0.25, y: 0.25, z: m.z - 0.25 }, { n: 1, spread: 0.6 })
+      } else if (m.state === 'work') {
         if (m.vent) particles.emit('steam', m.vent, { n: 1, spread: 0.05 })
         else particles.emit('dust', { x: m.x, y: 0.3, z: m.z }, { n: 1, spread: 0.5 })
       } else if (m.state === 'ready' && Math.random() < 0.5)

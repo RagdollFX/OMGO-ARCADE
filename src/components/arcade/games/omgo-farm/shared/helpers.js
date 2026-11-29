@@ -2,7 +2,7 @@
 // Hay Day). Hofhelfer kauft man in der Werkstatt, sie liegen wie Geräte im Inventar und werden auf ein
 // freies Feld gestellt (Weltobjekt mit kind 'helper').
 //
-//   Sprinkler (3 Stufen)  gießt jeden Morgen die Beete in seiner Reichweite (Plus · 3×3 · 5×5)
+//   Sprinkler (3 Stufen)  gießt jeden Morgen die Beete in seiner Reichweite (3×3 · 5×5 · 7×7)
 //   Futtertrog            mit Heu/Weizen befüllen – füttert über Nacht alle Tiere, die noch hungrig sind
 //   Sammelkiste           sammelt morgens alle fertigen Tierprodukte ein – mit [E] leeren
 //   Erntehelfer           erntet morgens reife Pflanzen im 5×5-Umkreis in seinen Korb – mit [E] leeren
@@ -15,12 +15,13 @@ import { CROPS, isRipe } from './crops.js'
 import { ITEMS, isFeed } from './items.js'
 import { ANIMALS } from './animals.js'
 import { addItem, countItem, removeItem, spaceFor } from './inventory.js'
-import { gainXp } from './levels.js'
+import { gainXp, levelOfState } from './levels.js'
 import { trackProgress } from './goals.js'
 import { tileIndex, inBounds } from './world.js'
-import { HELPERS } from './helperInfo.js'
+import { HELPERS, isQuarry, quarryNext } from './helperInfo.js'
+import { canPay, missingFor, pay } from './economy.js'
 
-export { HELPERS }
+export { HELPERS, isQuarry }
 
 export const isHelper = (type) => OBJECTS[type]?.kind === 'helper'
 const helpersOf = (state, type) => state.objects.filter((o) => o.type === type)
@@ -162,7 +163,72 @@ export function harvestersGather(state, rng = Math.random) {
   return total
 }
 
-/** Sammelkiste/Erntehelfer leeren: so viel ins Inventar, wie passt. XP und Aufgaben zählen jetzt. */
+// ---------- Steinbrüche ----------
+// o.d = Nächte bis zur nächsten Lieferung. Ist der Vorrat voll, wartet der Steinbruch (o.d bleibt 0) und
+// liefert in der ersten Nacht, in der wieder Platz ist.
+
+/** Nächte bis zur nächsten Lieferung (neu aufgestellt: ein voller Zyklus) */
+export const quarryDays = (o) => o.d ?? HELPERS[o.type].quarry.every
+
+/** Nachts: Steinbrüche graben. Gibt die Menge neuen Steins zurück. */
+export function quarriesDig(state) {
+  let total = 0
+  for (const o of state.objects) {
+    const q = HELPERS[o.type]?.quarry
+    if (!q) continue
+    o.d = Math.max(0, quarryDays(o) - 1)
+    if (o.d > 0) continue
+    const k = putIn(o, 'stone', q.yield, Math.round(q.yield / 2))
+    if (k > 0) o.d = q.every
+    total += k
+  }
+  return total
+}
+
+/** Zustand eines Steinbruchs für Anzeige und Panel */
+export function quarryInfo(state, o) {
+  const h = HELPERS[o.type]
+  const next = quarryNext(o.type)
+  const nh = next ? HELPERS[next] : null
+  const stock = stored(o)
+  return {
+    tier: h.quarry.tier,
+    every: h.quarry.every,
+    yield: h.quarry.yield,
+    capacity: h.capacity,
+    stored: stock,
+    full: stock >= h.capacity,
+    days: quarryDays(o),
+    next: nh
+      ? {
+          type: next,
+          ...nh.quarry,
+          capacity: nh.capacity,
+          cost: nh.cost,
+          minLevel: nh.minLevel,
+          locked: levelOfState(state) < nh.minLevel,
+          can: levelOfState(state) >= nh.minLevel && canPay(state, nh.cost),
+        }
+      : null,
+  }
+}
+
+/** Aufgestellten Steinbruch eine Stufe ausbauen. Vorrat bleibt, der Countdown wird höchstens kürzer. */
+export function upgradeQuarry(state, o) {
+  if (!isQuarry(o?.type)) return { ok: false, error: 'Kein Steinbruch' }
+  const next = quarryNext(o.type)
+  if (!next) return { ok: false, error: 'Schon auf höchster Stufe' }
+  const nh = HELPERS[next]
+  if (levelOfState(state) < nh.minLevel)
+    return { ok: false, error: `Ab Farm-Level ${nh.minLevel} verfügbar` }
+  if (!pay(state, nh.cost))
+    return { ok: false, error: `Es fehlen ${missingFor(state, nh.cost).join(', ')}` }
+  o.d = Math.min(quarryDays(o), nh.quarry.every)
+  o.type = next
+  return { ok: true, tier: nh.quarry.tier }
+}
+
+/** Sammelkiste/Erntehelfer/Steinbruch leeren: so viel ins Inventar, wie passt. XP und Aufgaben zählen jetzt. */
 export function emptyHelper(state, o) {
   const total = stored(o)
   if (!total) return { ok: false, error: `${OBJECTS[o.type].name} ist leer.` }
@@ -181,7 +247,8 @@ export function emptyHelper(state, o) {
   o.xp = Math.max(0, (o.xp ?? 0) - xp)
   const events = []
   const animal = got.filter(([id]) => ITEMS[id]?.cat === 'animal').reduce((s, [, k]) => s + k, 0)
-  const produce = moved - animal
+  // Nur Ernte zählt als "geerntet" – Stein aus dem Steinbruch zählt für keine Aufgabe
+  const produce = got.filter(([id]) => ITEMS[id]?.cat === 'produce').reduce((s, [, k]) => s + k, 0)
   if (animal) {
     state.stats.products = (state.stats.products ?? 0) + animal
     trackProgress(state, 'collect', animal, events)
@@ -195,6 +262,13 @@ export function emptyHelper(state, o) {
 export function helperLabel(state, o) {
   const name = OBJECTS[o.type].name
   if (o.type === 'trough') return `${name}: ${o.feed ?? 0}/${HELPERS.trough.capacity} Futter`
+  if (isQuarry(o.type)) {
+    const n = stored(o)
+    const d = quarryDays(o)
+    if (n >= HELPERS[o.type].capacity) return `${name} – voll (${n} Stein), bitte abholen`
+    if (n) return `${name}: ${n} Stein abholen`
+    return `${name} – nächste Lieferung ${d <= 1 ? 'morgen' : `in ${d} Tagen`}`
+  }
   if (o.type === 'collector' || o.type === 'harvester') {
     const n = stored(o)
     return n ? `${name} leeren (${n} Waren)` : `${name} – noch leer`
@@ -205,7 +279,7 @@ export function helperLabel(state, o) {
 
 /** Darf der Helfer mit der Spitzhacke aufgehoben werden? (Futter geht zurück ins Inventar) */
 export function helperPickupBlock(state, o) {
-  if ((o.type === 'collector' || o.type === 'harvester') && stored(o))
+  if ((o.type === 'collector' || o.type === 'harvester' || isQuarry(o.type)) && stored(o))
     return `${OBJECTS[o.type].name} ist noch gefüllt – erst mit [E] leeren`
   if (o.type === 'trough' && (o.feed ?? 0) > 0) {
     const room = spaceFor(state.inventory, 'hay')

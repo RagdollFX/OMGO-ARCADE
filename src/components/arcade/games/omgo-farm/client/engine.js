@@ -693,6 +693,8 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
         return doTileAction(a, t)
       case 'machine':
         return onEvent('openPanel', { panel: 'machine', uid: a.uid })
+      case 'quarry':
+        return onEvent('openPanel', { panel: 'quarry', uid: a.uid })
       case 'sleep':
         return onEvent('askSleep')
       case 'shop':

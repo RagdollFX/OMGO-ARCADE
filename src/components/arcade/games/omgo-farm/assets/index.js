@@ -63,6 +63,9 @@ const REGISTRY = {
         trough: helpers.trough,
         collector: helpers.collector,
         harvester: helpers.harvester,
+        quarry: helpers.quarry1,
+        'quarry-2': helpers.quarry2,
+        'quarry-3': helpers.quarry3,
       })[type](),
   },
   fence: {

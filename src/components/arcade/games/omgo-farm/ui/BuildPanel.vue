@@ -9,7 +9,14 @@ import CostLine from './CostLine.vue'
 import { MACHINES, recipesFor } from '../shared/processing.js'
 import { canPay, isAvailable } from '../shared/economy.js'
 import { ITEMS } from '../shared/items.js'
-import { HELPERS } from '../shared/helperInfo.js'
+import {
+  HELPERS,
+  QUARRY_LIMITS,
+  isQuarry,
+  quarriesOwned,
+  quarryLimit,
+} from '../shared/helperInfo.js'
+import { levelOfState } from '../shared/levels.js'
 
 const props = defineProps({
   tab: { type: String, default: 'buildings' },
@@ -63,15 +70,30 @@ const workshop = computed(() => {
 
 const helpers = computed(() => {
   store.rev
-  return Object.entries(HELPERS).map(([type, h]) => ({
-    type,
-    ...h,
-    name: OBJECTS[type].name,
-    locked: !isAvailable(store.state, h),
-    can: canPay(store.state, h.cost) && isAvailable(store.state, h),
-    icon: store.iconOf(`helper:${type}`),
-    owned: store.state.objects.filter((o) => o.type === type).length,
-  }))
+  const st = store.state
+  return Object.entries(HELPERS)
+    .filter(([, h]) => !h.upgradeOf) // Ausbaustufen gibt es nur am aufgestellten Steinbruch
+    .map(([type, h]) => {
+      const out = {
+        type,
+        ...h,
+        name: OBJECTS[type].name,
+        locked: !isAvailable(st, h),
+        can: canPay(st, h.cost) && isAvailable(st, h),
+        icon: store.iconOf(`helper:${type}`),
+        owned: st.objects.filter((o) => o.type === type).length,
+        limit: null,
+      }
+      if (isQuarry(type)) {
+        const owned = quarriesOwned(st)
+        const limit = quarryLimit(levelOfState(st))
+        const more = QUARRY_LIMITS.find(([, k]) => k > owned)
+        out.owned = st.objects.filter((o) => isQuarry(o.type)).length
+        out.limit = { owned, limit, nextLevel: owned >= limit ? (more?.[0] ?? null) : null }
+        if (owned >= limit) out.can = false
+      }
+      return out
+    })
 })
 
 function buyLand(id) {
@@ -192,9 +214,14 @@ function buyLand(id) {
           <img v-if="h.icon" :src="h.icon" alt="" class="build__icon" />
           <div class="f-offer__info">
             <div class="f-offer__name">
-              {{ h.name }} <span v-if="h.owned" class="f-chip">{{ h.owned }}× aufgestellt</span>
+              {{ h.name }}
+              <span v-if="h.limit" class="f-chip">{{ h.limit.owned }}/{{ h.limit.limit }}</span>
+              <span v-else-if="h.owned" class="f-chip">{{ h.owned }}× aufgestellt</span>
             </div>
             <div class="f-offer__desc">{{ h.desc }}</div>
+            <div v-if="h.limit?.nextLevel" class="f-offer__desc">
+              Weitere Steinbrüche ab Farm-Level {{ h.limit.nextLevel }}.
+            </div>
             <CostLine :cost="h.cost" />
           </div>
           <span v-if="h.locked" class="f-chip build__lock"

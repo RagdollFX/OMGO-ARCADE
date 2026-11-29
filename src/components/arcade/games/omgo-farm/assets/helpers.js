@@ -1,6 +1,7 @@
-// Hofhelfer (je ein Feld): Sprinkler in drei Stufen, Futtertrog, Sammelkiste und Erntehelfer.
-import { VoxelModel, METAL, GLOSS, SWAY } from '../voxel/model.js'
-import { hash3 } from '../shared/rng.js'
+// Hofhelfer: Sprinkler in drei Stufen, Futtertrog, Sammelkiste, Erntehelfer (je ein Feld) und der
+// Steinbruch in drei Ausbaustufen (2×2 Felder).
+import { VoxelModel, METAL, GLOSS, GLOW, SWAY } from '../voxel/model.js'
+import { hash3, noise3 } from '../shared/rng.js'
 import { P } from './palette.js'
 
 const pals = (m, list, flags = 0) => list.map((c) => m.pal(c, flags))
@@ -140,3 +141,123 @@ export function harvester() {
   m.line([16, 19, 22], [23, 12, 22], basket[1])
   return m
 }
+
+/**
+ * Steinbruch (2×2 Felder = 64×64 Voxel): Felskuppe hinten links mit abgebauter, heller Bruchkante,
+ * davor Kiesplatz, Steinhaufen und Spitzhacke. Stufe 2 bekommt einen Holzkran mit Seilwinde,
+ * Stufe 3 zusätzlich Schienen mit beladener Lore und eine Laterne.
+ * Die Kamera blickt von +x/+z – Fels hinten (kleine x/z), Arbeitsplatz vorne.
+ */
+export function quarry(tier = 1) {
+  const m = new VoxelModel(64, 46, 64, { origin: [32, 0, 32] })
+  const stone = pals(m, P.stone)
+  const cut = pals(m, P.stoneWarm)
+  const moss = pals(m, P.moss)
+  const dirt = pals(m, P.dirt)
+  const wood = pals(m, P.wood)
+  const dark = pals(m, P.woodDark)
+  const iron = m.pal('#4b4247', METAL)
+  const clamp = (t) => Math.max(0, Math.min(0.999, t))
+
+  // Kiesplatz
+  m.box(3, 0, 3, 60, 0, 60, (x, y, z) => {
+    const h = hash3(x >> 1, 0, z >> 1, 31)
+    return h < 0.3 ? stone[1 + Math.floor(h * 6)] : dirt[Math.floor(hash3(x, 0, z, 32) * 4)]
+  })
+
+  // Felskuppe: Moos oben, helle Bruchkante zur Kamera hin (ny klein, nx/nz > 0)
+  const rockPaint = (x, y, z, nx, ny, nz) => {
+    if (ny > 0.6 && noise3(x / 5, y / 5, z / 5, 41) > 0.5) return moss[(hash3(x, y, z, 2) * 3) | 0]
+    if (ny < 0.45 && (nx > 0.35 || nz > 0.35) && y > 1)
+      return cut[Math.floor(hash3(x >> 2, y >> 1, z >> 2, 43) * 4)]
+    return stone[
+      Math.floor(
+        clamp((ny + 1) * 0.32 + (noise3(x / 6, y / 6, z / 6, 42) - 0.5) * 0.7 + 0.1) * stone.length,
+      )
+    ]
+  }
+  m.blob(
+    20,
+    8,
+    20,
+    17,
+    17,
+    16,
+    { seed: 41, amp: 0.16, freq: 0.12, clump: 0.05, cell: 3 },
+    rockPaint,
+  )
+  m.blob(41, 4, 13, 12, 11, 9, { seed: 44, amp: 0.2, freq: 0.16 }, rockPaint)
+  m.blob(13, 3, 41, 9, 9, 11, { seed: 45, amp: 0.2, freq: 0.16 }, rockPaint)
+  // Bruchstufen: herausgeschnittene Quader an der Kante
+  for (const [x, y, z, w, h, d] of [
+    [28, 1, 30, 6, 5, 5],
+    [33, 1, 24, 5, 4, 6],
+    [24, 1, 35, 5, 3, 4],
+  ])
+    m.box(
+      x,
+      y,
+      z,
+      x + w,
+      y + h,
+      z + d,
+      (vx, vy, vz) =>
+        cut[(vy === y + h ? 3 : 1) + (hash3(vx >> 1, vy, vz >> 1, 47) < 0.3 ? -1 : 0)],
+    )
+
+  // Steinhaufen (Ausbeute) vorne rechts
+  for (let k = 0; k < 14; k++) {
+    const a = k * 2.4
+    const r = 2 + (k % 5)
+    const x = 47 + Math.cos(a) * r
+    const z = 46 + Math.sin(a) * r
+    const y = 1 + (k < 5 ? 4 : k < 10 ? 2 : 0)
+    m.ellipsoid(x, y, z, 2.6, 2, 2.6, cut[(k * 3) % 4])
+  }
+  m.ellipsoid(47, 7, 46, 2.4, 2, 2.4, cut[3])
+
+  // Spitzhacke an den Fels gelehnt
+  m.line([36, 1, 38], [31, 13, 33], wood[1])
+  m.line([37, 1, 38], [32, 13, 33], wood[2])
+  m.line([28, 12, 33], [35, 14, 33], iron)
+  m.line([28, 11, 33], [29, 12, 33], iron)
+
+  if (tier >= 2) {
+    // Holzkran: zwei Pfosten, Querbalken über die Bruchkante, Seil mit hängendem Steinblock, Winde
+    for (const z of [26, 40]) {
+      m.box(44, 0, z, 45, 30, z + 1, dark[1])
+      m.line([44, 1, z - 4], [44, 16, z], dark[0]) // Strebe
+    }
+    m.box(30, 31, 25, 47, 32, 42, (x, y, z) => (z >= 32 && z <= 34 ? wood[2] : null))
+    m.box(42, 29, 26, 46, 30, 41, (x, y, z) => (z === 26 || z === 41 ? null : wood[1]))
+    m.line([32, 30, 33], [32, 19, 33], m.pal('#d9c08c'))
+    m.box(29, 15, 30, 35, 18, 36, (x, y, z) => cut[1 + ((x + y + z) % 3)])
+    m.cylinderAxis('z', 30, 37, 9, 47, 2.2, (x, y, z) => (z === 30 || z === 37 ? dark[0] : wood[3]))
+    m.box(47, 0, 32, 48, 8, 33, dark[1])
+    m.line([48, 10, 33], [51, 12, 33], iron) // Kurbel
+  }
+
+  if (tier >= 3) {
+    // Schienen mit Schwellen entlang x, darauf eine beladene Lore
+    for (let x = 6; x <= 60; x += 4) m.box(x, 1, 52, x + 1, 1, 61, wood[0])
+    for (const z of [54, 59]) m.box(6, 2, z, 60, 2, z, iron)
+    const cart = pals(m, ['#7d8590', '#949ca6', '#adb4bc'], METAL)
+    m.box(20, 3, 52, 33, 11, 61, (x, y, z) => {
+      const wall = x === 20 || x === 33 || z === 52 || z === 61 || y === 3
+      if (!wall) return null
+      return y === 11 || y === 3 ? cart[0] : cart[(x + y) % 4 === 0 ? 0 : 1]
+    })
+    for (const x of [22, 31]) for (const z of [52, 61]) m.cylinderAxis('z', z, z, 3, x, 1.8, iron)
+    m.ellipsoid(26.5, 11, 56.5, 6, 3, 4, (x, y, z, nx, ny) =>
+      ny < 0 ? null : cut[Math.floor(hash3(x, y, z, 51) * 4)],
+    )
+    // Laterne am Kranpfosten
+    m.box(45, 24, 41, 47, 27, 43, m.pal('#ffd27a', GLOW))
+    m.box(45, 28, 41, 47, 28, 43, iron)
+    m.box(45, 23, 41, 47, 23, 43, iron)
+  }
+  return m
+}
+export const quarry1 = () => quarry(1)
+export const quarry2 = () => quarry(2)
+export const quarry3 = () => quarry(3)

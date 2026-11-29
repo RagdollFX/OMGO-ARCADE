@@ -6,7 +6,7 @@
 import { CROPS } from './crops.js'
 import { MACHINES, RECIPES } from './processing.js'
 import { OBJECTS, TREE_DAYS } from './objects.js'
-import { HELPERS as HELPER_INFO } from './helperInfo.js'
+import { HELPERS as HELPER_INFO, helperValue } from './helperInfo.js'
 
 const base = {
   hoe: {
@@ -218,7 +218,7 @@ for (const [type, h] of Object.entries(HELPER_INFO))
     cat: 'helper',
     object: type,
     stack: 9,
-    sell: Math.floor(h.cost.coins / 2),
+    sell: Math.floor(helperValue(type) / 2),
     icon: `helper:${type}`,
     desc: `${h.desc} Platzieren wie Deko, mit der Spitzhacke wieder aufheben.`,
   }

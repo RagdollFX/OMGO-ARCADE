@@ -47,6 +47,8 @@ import {
   helperLabel,
   helperPickupBlock,
   helperStored,
+  isQuarry,
+  quarriesDig,
 } from './helpers.js'
 
 export const DEFAULT_SETTINGS = {
@@ -250,8 +252,9 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
     watered: sprinklersWater(state),
     collected: collectorsGather(state, rng),
     harvested: harvestersGather(state, rng),
+    quarried: quarriesDig(state),
   }
-  if (helpers.fed || helpers.watered || helpers.collected || helpers.harvested)
+  if (helpers.fed || helpers.watered || helpers.collected || helpers.harvested || helpers.quarried)
     events.push({ type: 'helpers', ...helpers })
 
   // Über Nacht wächst im Hof etwas Unkraut nach / Steinchen tauchen auf
@@ -455,6 +458,7 @@ export function resolveInteract(state, rt, i, j) {
   }
   if (def.kind === 'helper') {
     const label = helperLabel(state, obj)
+    if (isQuarry(obj.type)) return { kind: 'quarry', uid: obj.uid, label }
     if (obj.type === 'trough')
       return { kind: 'trough-fill', uid: obj.uid, label: `${label} – befüllen`, anim: 'interact' }
     if (helperStored(obj)) return { kind: 'helper-empty', uid: obj.uid, label, anim: 'harvest' }

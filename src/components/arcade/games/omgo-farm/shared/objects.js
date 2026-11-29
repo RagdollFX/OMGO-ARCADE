@@ -247,6 +247,21 @@ export const OBJECTS = {
   trough: { kind: 'helper', name: 'Futtertrog', size: [1, 1], block: 'box', inset: 0.12 },
   collector: { kind: 'helper', name: 'Sammelkiste', size: [1, 1], block: 'box', inset: 0.16 },
   harvester: { kind: 'helper', name: 'Erntehelfer', size: [1, 1], block: 'circle', r: 0.24 },
+  quarry: { kind: 'helper', name: 'Steinbruch', size: [2, 2], block: 'box', inset: 0.12 },
+  'quarry-2': {
+    kind: 'helper',
+    name: 'Steinbruch (Stufe 2)',
+    size: [2, 2],
+    block: 'box',
+    inset: 0.12,
+  },
+  'quarry-3': {
+    kind: 'helper',
+    name: 'Steinbruch (Stufe 3)',
+    size: [2, 2],
+    block: 'box',
+    inset: 0.12,
+  },
 }
 
 export const isNature = (type) =>
