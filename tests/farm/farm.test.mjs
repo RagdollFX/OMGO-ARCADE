@@ -69,6 +69,7 @@ import {
   GAME_ID,
 } from '../../src/components/arcade/games/omgo-farm/shared/config.js'
 import { createRng } from '../../src/components/arcade/games/omgo-farm/shared/rng.js'
+import { xpForLevel } from '../../src/components/arcade/games/omgo-farm/shared/levels.js'
 import {
   startupKeys,
   objectModelKey,
@@ -255,10 +256,14 @@ test('Shop: kaufen, verkaufen, Upgrades, Grundstück, Gebäude', () => {
   assert.ok(upgradeTool(s, 'can').ok)
   assert.equal(s.tools.can, 2)
   assert.equal(s.tools.water, 45)
+  // Grundstücke und Gebäude sind an das Farm-Level gebunden
+  addItem(s.inventory, 'wood', 99)
+  assert.ok(!buyExpansion(s, 'east').ok, 'Ostwiese erst ab Level 4')
+  assert.equal(buildingStatus(s, 'coop').locked, true, 'Hühnerstall erst ab Level 3')
+  s.xp = xpForLevel(10)
   assert.ok(buyExpansion(s, 'east').ok)
   assert.ok(!buyExpansion(s, 'east').ok)
   // Gebäude
-  addItem(s.inventory, 'wood', 99)
   assert.ok(buildingStatus(s, 'coop').ok)
   assert.ok(pay(s, BUILDINGS.coop.cost))
   let spot = null
@@ -447,6 +452,7 @@ test('Geräte: kaufen, platzieren, befüllen, über Nacht verarbeiten, abholen, 
   }
 
   const { s, rt } = farm()
+  s.xp = xpForLevel(10)
   assert.equal(buyMachine(s, 'kettle').ok, false, 'ohne Holz/Stein nicht kaufbar')
   s.coins = 5000
   addItem(s.inventory, 'wood', 50)

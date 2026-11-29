@@ -119,6 +119,23 @@ RestartSec=5
 WantedBy=multi-user.target
 UNIT
 
+# Fester Link per Tailscale Funnel eingerichtet (setup-funnel.sh)? Dann Quick-Tunnel aus lassen.
+FUNNEL=/etc/omgo-arcade.funnel
+if [ -f "$FUNNEL" ]; then
+  systemctl daemon-reload
+  systemctl disable --now omgo-tunnel >/dev/null 2>&1 || true
+  systemctl enable omgo-arcade >/dev/null 2>&1
+  systemctl restart omgo-arcade
+  for i in $(seq 1 20); do
+    curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  say "Fertig."
+  echo "  Fester Link:  $(cat "$FUNNEL")   (Tailscale Funnel)"
+  echo "  Logs:         sudo journalctl -u omgo-arcade -f"
+  exit 0
+fi
+
 # Kurzbefehl: aktuellen Link des Tunnels anzeigen
 cat >/usr/local/bin/omgo-link <<'CMD'
 #!/usr/bin/env bash

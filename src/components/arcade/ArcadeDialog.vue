@@ -26,6 +26,8 @@ import burgerBarBottom from './phone/burger/bar-bottom.webp'
 import { useArcadeStore } from '../../stores/arcade.js'
 import { account, logout, isGuest } from './core/account.js'
 import AccountGate from './AccountGate.vue'
+import AdminPanel from './AdminPanel.vue'
+import { isAdmin } from './core/admin.js'
 import PhoneRig from './phone/PhoneRig.vue'
 import SynthwaveBackdrop from './SynthwaveBackdrop.vue'
 import { menuMusic, toggleMenuMusic, skipMenuMusic, useMenuMusic } from './core/menuMusic.js'
@@ -286,8 +288,18 @@ function onWheel(event) {
   select(position.value + Math.sign(delta))
 }
 
+// ---------- Admin-Panel (nur Admin-Accounts, F9 – auch im Spiel) ----------
+const adminOpen = ref(false)
+function onAdminKey(event) {
+  if (event.code !== 'F9' || !isAdmin()) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  adminOpen.value = !adminOpen.value
+}
+
 // ---------- Tastatur (nur im Karussell, im Spiel steuert das Spiel) ----------
 function onKeyDown(event) {
+  if (adminOpen.value) return
   if (activeGame.value || !account.user || phoneOpen.value || isChaseActive()) return // im INPUT TEST steuert das Spiel
   if (event.code === 'ArrowLeft') select(position.value - 1)
   else if (event.code === 'ArrowRight') select(position.value + 1)
@@ -301,6 +313,7 @@ onMounted(() => {
   // Hintergrund neben dem Automaten (Dialog-Container, s. .arcade-dialog im globalen CSS)
   document.documentElement.style.setProperty('--arcade-backdrop', `url("${cabinetFrame}")`)
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keydown', onAdminKey, true)
   if (account.user) connectSocial()
   screenObserver = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect
@@ -311,6 +324,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keydown', onAdminKey, true)
   if (account.user) disconnectSocial()
   screenObserver?.disconnect()
   onPointerUp()
@@ -479,6 +493,21 @@ onBeforeUnmount(() => {
     <button type="button" class="arcade__close" aria-label="Schließen" @click="emit('close')">
       <v-icon icon="mdi-close-thick" size="20" />
     </button>
+
+    <!-- Admin: Cheats für Credits und alle Spiele (core/admin.js) -->
+    <template v-if="isAdmin()">
+      <button
+        type="button"
+        class="arcade__admin"
+        :class="{ 'arcade__admin--on': adminOpen }"
+        :aria-pressed="adminOpen"
+        title="Admin-Panel (F9)"
+        @click="adminOpen = !adminOpen"
+      >
+        ADMIN
+      </button>
+      <AdminPanel :open="adminOpen" :game-id="activeGame?.id ?? null" @close="adminOpen = false" />
+    </template>
 
     <!-- Handy mit Freundesliste: Button außerhalb des Automaten -->
     <template v-if="account.user">
@@ -652,6 +681,30 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--arcade-gold);
   outline-offset: 2px;
   border-radius: 18%;
+}
+
+.arcade__admin {
+  position: fixed;
+  top: 20px;
+  right: 64px;
+  z-index: 3;
+  height: 28px;
+  padding: 0 10px;
+  border: 2px solid #ff3fa4;
+  border-radius: 14px;
+  background: rgba(10, 4, 20, 0.85);
+  color: #ff3fa4;
+  font-family: 'Press Start Compact', monospace;
+  font-size: 9px;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.arcade__admin:hover,
+.arcade__admin--on {
+  background: #ff3fa4;
+  color: #140a24;
+  box-shadow: 0 0 12px #ff3fa4;
 }
 
 .arcade__close {

@@ -5,7 +5,8 @@
 //   regrow   mehrfach erntbar: nach der Ernte erneut reif nach so vielen Tagen (0 = einmalig)
 //   yield    [min, max] geerntete Stück
 //   seed     Saatgut-Preis (Shop) | sell: Verkaufspreis je Stück
-//   minDay   ab diesem Farmtag im Shop erhältlich
+//   minLevel ab diesem Farm-Level im Shop erhältlich (levels.js)
+//   xp       Erfahrung je Ernte-Aktion
 
 export const CROPS = {
   carrot: {
@@ -16,7 +17,8 @@ export const CROPS = {
     yield: [1, 2],
     seed: 12,
     sell: 32,
-    minDay: 1,
+    minLevel: 1,
+    xp: 2,
     note: 'Schnelles Wachstum',
   },
   potato: {
@@ -27,7 +29,8 @@ export const CROPS = {
     yield: [1, 3],
     seed: 18,
     sell: 38,
-    minDay: 1,
+    minLevel: 1,
+    xp: 3,
     note: 'Einfacher Standardanbau',
   },
   wheat: {
@@ -38,7 +41,8 @@ export const CROPS = {
     yield: [1, 1],
     seed: 6,
     sell: 18,
-    minDay: 1,
+    minLevel: 1,
+    xp: 1,
     note: 'Günstig – ideal für große Felder und als Tierfutter',
   },
   strawberry: {
@@ -49,7 +53,8 @@ export const CROPS = {
     yield: [1, 3],
     seed: 45,
     sell: 26,
-    minDay: 2,
+    minLevel: 2,
+    xp: 2,
     note: 'Mehrfach erntbar',
   },
   tomato: {
@@ -60,7 +65,8 @@ export const CROPS = {
     yield: [1, 2],
     seed: 40,
     sell: 34,
-    minDay: 3,
+    minLevel: 3,
+    xp: 3,
     note: 'Mehrfach erntbar',
   },
   sunflower: {
@@ -71,7 +77,8 @@ export const CROPS = {
     yield: [1, 1],
     seed: 25,
     sell: 72,
-    minDay: 3,
+    minLevel: 4,
+    xp: 4,
     note: 'Dekorativ und verkaufbar – bleibt stehen, bis du sie erntest',
   },
   pumpkin: {
@@ -82,7 +89,8 @@ export const CROPS = {
     yield: [1, 1],
     seed: 70,
     sell: 290,
-    minDay: 5,
+    minLevel: 5,
+    xp: 8,
     note: 'Langsames Wachstum, hoher Wert',
   },
 }

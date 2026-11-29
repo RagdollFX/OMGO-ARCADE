@@ -33,6 +33,7 @@ import { createRacingService } from './racing-lobby.mjs'
 import { createAccountService } from './accounts.mjs'
 import { createSocialService } from './social.mjs'
 import { createYoutubeSearch } from './youtube-search.mjs'
+import { createCrawlerTelemetry } from './crawler-telemetry.mjs'
 import { pickBotNames } from '../src/components/arcade/botNames.js'
 import { GUEST_NAME, nameGuests, releaseGuest } from './guests.mjs'
 
@@ -97,6 +98,8 @@ export function createArenaServer({
 } = {}) {
   const accounts = createAccountService({ dbPath: db, log })
   const youtubeSearch = createYoutubeSearch({ accounts, log })
+  // OMGO CRAWLER: anonyme Run-Protokolle für die Spielanalyse (npm run crawler:report)
+  const crawlerTelemetry = createCrawlerTelemetry({ db: accounts.db, log })
   const clients = new Map() // id → client
   const tokens = new Map() // token → client
   const lobbies = new Map() // code → lobby
@@ -107,6 +110,7 @@ export function createArenaServer({
     const url = new URL(req.url, 'http://x')
     if (youtubeSearch.handleHttp(req, res, url)) return // vor der Account-API (gleiches Präfix)
     if (accounts.handleHttp(req, res, url)) return
+    if (crawlerTelemetry.handleHttp(req, res, url)) return
     if (url.pathname === '/warfare-health' || url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' })
       res.end(JSON.stringify({ ok: true, lobbies: lobbies.size, clients: clients.size, racing: racing.stats(), social: social.stats(), lan: lanAddresses(), port }))

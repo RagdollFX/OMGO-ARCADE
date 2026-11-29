@@ -1,11 +1,11 @@
 <!--
-  OMGO CRAWLER – Sammlung: alle Items des Verlieses. Entdeckte (schon einmal aufgehoben) zeigen Icon, Name und
-  Kurztext, alle anderen nur eine Silhouette. Beschreibungen gibt es bewusst nirgends – man muss es ausprobieren.
+  OMGO CRAWLER – Sammlung: alle Items des Verlieses. Entdeckte (schon einmal aufgehoben) zeigen Icon, Name,
+  Kurztext und Wirkung, alle anderen nur eine Silhouette.
   Gesperrte Items sehen aus wie unentdeckte; dass es mehr gibt, verrät nur der Zähler.
 -->
 <script setup>
 import { computed, ref } from 'vue'
-import { ITEMS, ITEM_IDS } from '../items.js'
+import { describe, ITEMS, ITEM_IDS } from '../items.js'
 import ItemBadge from './ItemBadge.vue'
 
 const props = defineProps({ discovered: { type: Array, default: () => [] } })
@@ -46,6 +46,7 @@ const sel = ref(null)
         <div>
           <div class="coll__name">{{ ITEMS[sel].name.toUpperCase() }}</div>
           <div class="coll__short">„{{ ITEMS[sel].short }}“</div>
+          <div class="coll__desc">{{ describe(sel) }}</div>
         </div>
       </template>
       <div v-else class="coll__hint">Im Verlies liegt mehr, als du bisher gesehen hast.</div>
@@ -137,6 +138,12 @@ const sel = ref(null)
   font-family: 'Arcade Sans', system-ui, sans-serif;
   font-size: 14px;
   color: #ff8a7a;
+}
+.coll__desc {
+  margin-top: 6px;
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: 14px;
+  color: #fff;
 }
 .coll__hint {
   font-family: 'Arcade Sans', system-ui, sans-serif;

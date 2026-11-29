@@ -7,7 +7,7 @@ import { OBJECTS } from '../shared/objects.js'
 import { REGIONS } from '../shared/world.js'
 import CostLine from './CostLine.vue'
 import { MACHINES, recipesFor } from '../shared/processing.js'
-import { canPay } from '../shared/economy.js'
+import { canPay, isAvailable } from '../shared/economy.js'
 import { ITEMS } from '../shared/items.js'
 
 const props = defineProps({
@@ -41,7 +41,8 @@ const lands = computed(() => {
   return REGIONS.filter((r) => r.cost > 0).map((r) => ({
     ...r,
     owned: !!store.state.regions[r.id],
-    can: store.state.coins >= r.cost,
+    locked: !isAvailable(store.state, r),
+    can: store.state.coins >= r.cost && isAvailable(store.state, r),
   }))
 })
 
@@ -51,7 +52,8 @@ const workshop = computed(() => {
     type,
     ...m,
     name: OBJECTS[type].name,
-    can: canPay(store.state, m.cost),
+    locked: !isAvailable(store.state, m),
+    can: canPay(store.state, m.cost) && isAvailable(store.state, m),
     icon: store.iconOf(`machine:${type}`),
     outputs: recipesFor(type).map((r) => ({ id: r.out, icon: store.iconOf(ITEMS[r.out].icon) })),
     owned: store.state.objects.filter((o) => o.type === type).length,
@@ -100,7 +102,7 @@ function buyLand(id) {
           v-for="b in buildings"
           :key="b.type"
           class="f-offer"
-          :class="{ 'f-offer--locked': b.status.built }"
+          :class="{ 'f-offer--locked': b.status.built || b.status.locked }"
         >
           <img v-if="b.icon" :src="b.icon" alt="" class="build__icon" />
           <div class="f-offer__info">
@@ -111,6 +113,9 @@ function buyLand(id) {
             <CostLine v-if="!b.status.built" :cost="b.cost" />
           </div>
           <span v-if="b.status.built" class="f-chip">Gebaut</span>
+          <span v-else-if="b.status.locked" class="f-chip build__lock"
+            ><v-icon size="12">mdi-lock</v-icon>Level {{ b.minLevel }}</span
+          >
           <button
             v-else
             type="button"
@@ -123,7 +128,12 @@ function buyLand(id) {
         </div>
       </div>
       <div v-else-if="tab === 'workshop'" class="f-grid">
-        <div v-for="m in workshop" :key="m.type" class="f-offer">
+        <div
+          v-for="m in workshop"
+          :key="m.type"
+          class="f-offer"
+          :class="{ 'f-offer--locked': m.locked }"
+        >
           <img v-if="m.icon" :src="m.icon" alt="" class="build__icon" />
           <div class="f-offer__info">
             <div class="f-offer__name">
@@ -136,7 +146,11 @@ function buyLand(id) {
             </div>
             <CostLine :cost="m.cost" />
           </div>
+          <span v-if="m.locked" class="f-chip build__lock"
+            ><v-icon size="12">mdi-lock</v-icon>Level {{ m.minLevel }}</span
+          >
           <button
+            v-else
             type="button"
             class="f-btn f-btn--small f-btn--primary"
             :disabled="!m.can"
@@ -162,6 +176,9 @@ function buyLand(id) {
             </div>
           </div>
           <span v-if="r.owned" class="f-chip">Gehört dir</span>
+          <span v-else-if="r.locked" class="f-chip build__lock"
+            ><v-icon size="12">mdi-lock</v-icon>Level {{ r.minLevel }}</span
+          >
           <button
             v-else
             type="button"
@@ -196,6 +213,10 @@ function buyLand(id) {
 .build__outputs img {
   width: 26px;
   height: 26px;
+}
+.build__lock {
+  flex: none;
+  color: #7d5834;
 }
 .build__price {
   margin-top: 4px;

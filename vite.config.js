@@ -73,6 +73,8 @@ export default defineConfig(({ mode }) => {
         '/warfare-health': { target: `http://127.0.0.1:${WARFARE_PORT}` },
         // Arcade-Accounts und Spielstände (server/accounts.mjs)
         '/arcade-api': { target: `http://127.0.0.1:${WARFARE_PORT}` },
+        // OMGO CRAWLER: Run-Protokolle für die Spielanalyse (server/crawler-telemetry.mjs)
+        '/crawler-api': { target: `http://127.0.0.1:${WARFARE_PORT}` },
         // OMGO RACING nutzt denselben Server-Prozess (eigener WebSocket-Pfad)
         '/racing-ws': { target: `ws://127.0.0.1:${WARFARE_PORT}`, ws: true },
         // Freundesliste, Chat, Einladungen und Anruf-Signalisierung (server/social.mjs)

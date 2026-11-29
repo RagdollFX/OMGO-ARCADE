@@ -4,7 +4,7 @@
 //   POST /arcade-api/register   { username, password }  → { token, user }
 //   POST /arcade-api/login      { username, password }  → { token, user }
 //   POST /arcade-api/logout     (Authorization: Bearer)  → { ok }
-//   GET  /arcade-api/me                                  → { user }
+//   GET  /arcade-api/me                                  → { user }   (user.admin = true bei Admins)
 //   GET  /arcade-api/saves                               → { user, saves: { key: string } }
 //   PUT  /arcade-api/saves      { changes: { key: string | null } } → { ok }
 //
@@ -13,6 +13,9 @@
 //
 // Passwörter: scrypt mit zufälligem Salt (asynchron, damit laufende Matches nicht ruckeln).
 // Sessions: zufälliges Token, in der Datenbank nur als SHA-256-Hash. 30 Tage gültig, verlängert sich bei Nutzung.
+//
+// Admins (users.is_admin = 1) sehen in der Arcade das Admin-Panel (core/admin.js) mit Cheats für alle Spiele.
+// Vergeben wird das Recht nur über die Kommandozeile: npm run arcade:admin -- <Benutzername> [--revoke]
 //
 // Die Datenbank ist eine einzelne Datei (Standard: data/arcade.db). Backup = Datei kopieren (am besten bei
 // gestopptem Server), Umzug auf einen anderen Server = Datei mitnehmen.
@@ -52,6 +55,15 @@ export async function verifyPassword(password, stored) {
 }
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex')
+
+/** Öffentliches Benutzerobjekt (admin nur, wenn gesetzt). */
+const publicUser = (id, username, isAdmin) => (isAdmin ? { id, username, admin: true } : { id, username })
+
+/** Spalte users.is_admin nachrüsten (ältere Datenbanken). Auch von scripts/arcade-admin.mjs genutzt. */
+export function ensureAdminColumn(db) {
+  const cols = db.prepare('PRAGMA table_info(users)').all()
+  if (!cols.some((c) => c.name === 'is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0')
+}
 
 // ---------- Schutz gegen Durchprobieren ----------
 function createLimiter({ max, windowMs }) {
@@ -136,7 +148,8 @@ export function createAccountService({ dbPath = defaultDbPath(), log = console.l
       username    TEXT NOT NULL UNIQUE COLLATE NOCASE,
       pass_hash   TEXT NOT NULL,
       created_at  INTEGER NOT NULL,
-      last_login  INTEGER
+      last_login  INTEGER,
+      is_admin    INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash  TEXT PRIMARY KEY,
@@ -153,15 +166,16 @@ export function createAccountService({ dbPath = defaultDbPath(), log = console.l
       PRIMARY KEY (user_id, key)
     );
   `)
+  ensureAdminColumn(db)
   if (dbPath !== ':memory:') log(`[accounts] Datenbank: ${dbPath}`)
 
   const q = {
-    userByName: db.prepare('SELECT id, username, pass_hash FROM users WHERE username = ?'),
+    userByName: db.prepare('SELECT id, username, pass_hash, is_admin FROM users WHERE username = ?'),
     insertUser: db.prepare('INSERT INTO users (username, pass_hash, created_at, last_login) VALUES (?, ?, ?, ?)'),
     touchLogin: db.prepare('UPDATE users SET last_login = ? WHERE id = ?'),
     insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
     session: db.prepare(
-      'SELECT s.user_id AS id, u.username, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
+      'SELECT s.user_id AS id, u.username, u.is_admin, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
     ),
     extendSession: db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?'),
     deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
@@ -202,7 +216,7 @@ export function createAccountService({ dbPath = defaultDbPath(), log = console.l
     }
     // Höchstens einmal am Tag in die Datenbank schreiben
     if (row.expires_at - now < (SESSION_DAYS - 1) * DAY) q.extendSession.run(now + SESSION_DAYS * DAY, h)
-    return { id: row.id, username: row.username }
+    return publicUser(row.id, row.username, row.is_admin)
   }
 
   function checkCredentials(body) {
@@ -250,7 +264,7 @@ export function createAccountService({ dbPath = defaultDbPath(), log = console.l
       }
       loginLimiter.reset(key)
       q.touchLogin.run(Date.now(), row.id)
-      return reply(res, 200, { token: createSession(row.id), user: { id: row.id, username: row.username } })
+      return reply(res, 200, { token: createSession(row.id), user: publicUser(row.id, row.username, row.is_admin) })
     },
 
     async 'POST logout'(req, res) {
@@ -334,9 +348,15 @@ export function createAccountService({ dbPath = defaultDbPath(), log = console.l
     return true
   }
 
+  /** Admin-Recht setzen/entziehen. true, wenn es den Benutzer gibt. */
+  function setAdmin(username, on = true) {
+    return db.prepare('UPDATE users SET is_admin = ? WHERE username = ?').run(on ? 1 : 0, username).changes > 0
+  }
+
   return {
     handleHttp,
     userForToken,
+    setAdmin,
     db, // für weitere Dienste mit eigenen Tabellen (server/social.mjs)
     close() {
       clearInterval(purgeTimer)

@@ -1,4 +1,4 @@
-<!-- Marktstand: Saatgut, Tiere, Dekorationen, Werkzeug-Upgrades und Verkauf. Bezahlt wird in Farm-Talern. -->
+<!-- Marktstand: Auftragsbrett, Saatgut, Tiere, Dekorationen, Werkzeug-Upgrades und Verkauf. Bezahlt wird in Farm-Talern. -->
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useFarmStore } from '../meta/farmStore.js'
@@ -7,8 +7,10 @@ import { SHOP_TABS, SHOP_ITEMS, TOOL_UPGRADES, isAvailable, canPay } from '../sh
 import { ANIMALS, homesWithRoom, suggestName } from '../shared/animals.js'
 import { countItem } from '../shared/inventory.js'
 import CostLine from './CostLine.vue'
+import OrdersBoard from './OrdersBoard.vue'
+import { canDeliver } from '../shared/orders.js'
 
-const props = defineProps({ tab: { type: String, default: 'seeds' } })
+const props = defineProps({ tab: { type: String, default: 'orders' } })
 const store = useFarmStore()
 const tab = ref(props.tab)
 watch(
@@ -21,12 +23,15 @@ const st = computed(() => {
   return store.state
 })
 const icon = (id) => store.iconOf(ITEMS[id]?.icon)
+const readyOrders = computed(
+  () => (st.value.orders?.slots ?? []).filter((o) => canDeliver(st.value, o)).length,
+)
 
 const offers = computed(() =>
   (SHOP_ITEMS[tab.value] ?? []).map((e) => ({
     ...ITEMS[e.id],
     available: isAvailable(st.value, e),
-    minDay: e.minDay,
+    minLevel: e.minLevel,
     owned: countItem(st.value.inventory, e.id),
   })),
 )
@@ -99,11 +104,14 @@ const produceValue = computed(() =>
       >
         <v-icon size="16">{{ t.icon }}</v-icon
         >{{ t.name }}
+        <i v-if="t.id === 'orders' && readyOrders" class="shop__dot">{{ readyOrders }}</i>
       </button>
     </div>
     <div class="shop__body">
+      <OrdersBoard v-if="tab === 'orders'" />
+
       <!-- Saatgut & Deko -->
-      <div v-if="tab === 'seeds' || tab === 'decor'" class="f-grid">
+      <div v-else-if="tab === 'seeds' || tab === 'decor'" class="f-grid">
         <div
           v-for="o in offers"
           :key="o.id"
@@ -114,7 +122,7 @@ const produceValue = computed(() =>
           <div class="f-offer__info">
             <div class="f-offer__name">{{ o.name }}</div>
             <div class="f-offer__desc">
-              {{ o.available ? o.desc : `Ab Tag ${o.minDay} im Angebot` }}
+              {{ o.available ? o.desc : `Ab Farm-Level ${o.minLevel} im Angebot` }}
             </div>
             <div class="shop__row">
               <span class="f-coin"><i />{{ o.price }}</span>
@@ -287,6 +295,19 @@ const produceValue = computed(() =>
   min-height: 26px;
   max-width: 120px;
   font-size: 12px;
+}
+.shop__dot {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border: 1px solid #67482d;
+  background: #9fd27f;
+  color: #2c3f22;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 14px;
+  text-align: center;
 }
 .shop__sellall {
   display: flex;

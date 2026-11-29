@@ -39,7 +39,7 @@ export const isWaterTile = (i, j) => pondDist(i + 0.5, j + 0.5) < 1.02
 export const isShoreTile = (i, j) => pondDist(i + 0.5, j + 0.5) < 1.32
 
 // ---------- Grundstücke ----------
-// rect = [x0, z0, x1, z1) in Feldern. sign = Feld des "Zu verkaufen"-Schilds (liegt im gesperrten Gebiet).
+// rect = [x0, z0, x1, z1) in Feldern. minLevel = ab diesem Farm-Level kaufbar. sign = Feld des "Zu verkaufen"-Schilds (liegt im gesperrten Gebiet).
 export const REGIONS = [
   { id: 'home', name: 'Hof', rect: [2, 2, 24, 21], cost: 0 },
   {
@@ -47,6 +47,7 @@ export const REGIONS = [
     name: 'Ostwiese',
     rect: [24, 2, 34, 21],
     cost: 1500,
+    minLevel: 4,
     sign: [24, 10],
     desc: 'Eine sonnige Wiese mit alten Bäumen – viel Platz für neue Felder.',
   },
@@ -55,6 +56,7 @@ export const REGIONS = [
     name: 'Südhang',
     rect: [2, 21, 34, 28],
     cost: 3200,
+    minLevel: 7,
     sign: [13, 21],
     desc: 'Ein breiter Streifen Land am Südrand mit Steinen und Wildblumen.',
   },

@@ -81,8 +81,16 @@ if (CAN_CHOOSE_SERVER && typeof location !== 'undefined') {
  */
 export function arenaServer() {
   if (env.MODE === 'artifact') return ''
-  if (CAN_CHOOSE_SERVER) return storedServer() || env.VITE_ARENA_SERVER || ''
-  return env.VITE_ARENA_SERVER || ''
+  // Build-Adresse darf auch als https://host oder host angegeben sein
+  const built = normalizeServer(env.VITE_ARENA_SERVER) || ''
+  if (CAN_CHOOSE_SERVER) {
+    // Ein früher eingetragener Quick-Tunnel-Link ist nach dem Neustart des Servers tot: Gibt es eine feste
+    // Adresse im Build, gewinnt sie über gemerkte *.trycloudflare.com-Einträge.
+    const stored = storedServer()
+    if (built && /\.trycloudflare\.com\//.test(stored)) return built
+    return stored || built
+  }
+  return built
 }
 
 /** Ist ein Arena-Server erreichbar (Login, Spielstände, Multiplayer, Freunde/Chat)? Sonst direkt als Gast. */

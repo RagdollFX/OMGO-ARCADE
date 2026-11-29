@@ -27,6 +27,7 @@ import { BEST_FLOOR_KEY, BEST_KEY, DISCOVERED_KEY, GAME_ID, runCredits } from '.
 import { createGame } from './engine.js'
 import { ITEMS, newlyUnlocked, unlockedItems } from './items.js'
 import { CRAWLER_GAME, equippedMelee } from './meta.js'
+import { clientId, downloadRuns, flushRuns, storeRun } from './runlog-store.js'
 import CrawlerArmory from './ui/CrawlerArmory.vue'
 import CrawlerCollection from './ui/CrawlerCollection.vue'
 import ItemBadge from './ui/ItemBadge.vue'
@@ -87,6 +88,7 @@ function onDiscover(id) {
   }
 }
 const collection = ref(false)
+const isDev = import.meta.env.DEV
 const discoveredCount = computed(() => discovered.value.filter((id) => id !== 'trockenfleisch').length)
 
 function onGameOver(r) {
@@ -251,10 +253,14 @@ onMounted(() => {
     onHud: (v) => (hud.value = v),
     onGameOver,
     onDiscover,
+    // Spielanalyse: anonymes Protokoll je Run (telemetry.js), Auswertung mit npm run crawler:report
+    onRunLog: storeRun,
+    getClientId: clientId,
     getLoadout: () => equippedMelee(arcade),
     getUnlocked: () => unlockedItems(crawlerStats()),
     best: { score: readNumber(BEST_KEY), floor: readNumber(BEST_FLOOR_KEY) },
   })
+  flushRuns()
   window.addEventListener('keydown', onKeyCapture, true)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
@@ -342,12 +348,16 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
       <div v-if="hud.message && hud.mode !== 'title'" class="crawler__message">{{ hud.message }}</div>
 
-      <!-- Item aufgehoben: Name und Kurztext (mehr verrät das Spiel nicht) -->
+      <!-- Item aufgehoben: Name, Kurztext und was es genau macht -->
       <div v-if="inv?.banner && playing" :key="inv.banner.id" class="crawler__banner" :class="{ big: inv.banner.big }">
         <div class="crawler__banner-title">{{ inv.banner.title }}</div>
         <div v-if="inv.banner.text" class="crawler__banner-text">{{ inv.banner.text }}</div>
+        <div v-if="inv.banner.desc" class="crawler__banner-desc">{{ inv.banner.desc }}</div>
       </div>
-      <div v-if="inv?.prompt && playing" class="crawler__prompt">{{ inv.prompt }}</div>
+      <div v-if="inv?.prompt && playing" class="crawler__prompt">
+        <div>{{ inv.prompt.text }}</div>
+        <div v-if="inv.prompt.desc" class="crawler__prompt-desc">{{ inv.prompt.desc }}</div>
+      </div>
 
       <!-- Unten links: Leben -->
       <div v-if="hud.mode !== 'title'" class="crawler__health" :class="{ 'crawler__health--low': hpRatio < 0.3 }">
@@ -391,24 +401,24 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <div v-if="!inv.items.length && !inv.active && !inv.talisman" class="crawler__ov-empty">Noch nichts gefunden.</div>
           <div v-if="inv.active" class="crawler__ov-item">
             <ItemBadge :icon="inv.active.icon" :name="inv.active.name" :size="26" />
-            <div><b>{{ inv.active.name }}</b> <em>E</em><span>{{ inv.active.short }}</span></div>
+            <div><b>{{ inv.active.name }}</b> <em>E</em><span>{{ inv.active.desc }}</span></div>
           </div>
           <div v-if="inv.talisman" class="crawler__ov-item">
             <ItemBadge :icon="inv.talisman.icon" :name="inv.talisman.name" :size="26" />
-            <div><b>{{ inv.talisman.name }}</b><span>{{ inv.talisman.short }}</span></div>
+            <div><b>{{ inv.talisman.name }}</b><span>{{ inv.talisman.desc }}</span></div>
           </div>
           <div v-for="(it, i) in inv.items" :key="`${it.id}-${i}`" class="crawler__ov-item">
             <ItemBadge :icon="it.icon" :name="it.name" :size="26" />
-            <div><b>{{ it.name }}</b><span>{{ it.short }}</span></div>
+            <div><b>{{ it.name }}</b><span>{{ it.desc }}</span></div>
           </div>
-          <div v-for="s in inv.sets" :key="s" class="crawler__ov-set">WANDLUNG: {{ s }}</div>
+          <div v-for="s in inv.sets" :key="s.name" class="crawler__ov-set">WANDLUNG: {{ s.name }}<span>{{ s.desc }}</span></div>
         </div>
         <div class="crawler__ov-col crawler__ov-col--stats">
           <div class="crawler__ov-title">WERTE</div>
           <div v-for="[k, v] in statRows" :key="k" class="crawler__ov-stat"><span>{{ k }}</span><b>{{ v }}</b></div>
           <div class="crawler__ov-stat"><span>MAX-LEBEN</span><b>{{ hud.maxHp }}</b></div>
           <div v-for="(a, i) in inv.ampullen" :key="i" class="crawler__ov-stat">
-            <span><i class="crawler__ampulle" :style="{ '--ac': a.color }" /> AMPULLE</span><b>{{ a.name ?? '???' }}</b>
+            <span><i class="crawler__ampulle" :style="{ '--ac': a.color }" /> {{ a.name ?? 'AMPULLE' }}</span><b>{{ a.desc ?? '???' }}</b>
           </div>
         </div>
       </div>
@@ -452,6 +462,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         </div>
         <div class="crawler__start">KLICKEN ZUM STARTEN</div>
         <div v-if="hud.best" class="crawler__record">REKORD {{ pad(hud.best) }} · EBENE {{ hud.bestFloor }}</div>
+        <button v-if="isDev" class="crawler__dev-link" @pointerdown.stop @click="downloadRuns">SPIELDATEN EXPORTIEREN (JSON)</button>
       </div>
 
       <!-- Pause -->
@@ -996,11 +1007,26 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   top: calc(50% + 46px);
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(70vw, 520px);
   font-size: 9px;
   color: #f0e0c0;
-  white-space: nowrap;
-  padding: 6px 10px;
-  background: rgba(0, 0, 0, 0.45);
+  text-align: center;
+  padding: 7px 12px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.crawler__prompt-desc {
+  margin-top: 6px;
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: 13px;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000;
+}
+.crawler__banner-desc {
+  margin: 8px auto 0;
+  max-width: min(70vw, 560px);
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: clamp(13px, 1.4vw, 17px);
+  color: #ffd84a;
 }
 .crawler__items {
   margin-top: 10px;
@@ -1167,6 +1193,14 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   font-size: 8px;
   color: #ff3a2a;
 }
+.crawler__ov-set span {
+  display: block;
+  margin-top: 4px;
+  font-family: 'Arcade Sans', system-ui, sans-serif;
+  font-size: 12px;
+  color: #ff9a8a;
+  text-shadow: none;
+}
 .crawler__ov-stat {
   display: flex;
   justify-content: space-between;
@@ -1184,6 +1218,15 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   pointer-events: none;
   background: radial-gradient(ellipse at center, transparent 45%, rgba(90, 0, 40, 0.35) 100%);
   mix-blend-mode: multiply;
+}
+.crawler__dev-link {
+  font-family: var(--c-font);
+  font-size: 7px;
+  color: #806868;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
 }
 .crawler__unlocked {
   font-size: 9px;

@@ -16,7 +16,7 @@ import { CASES, SKINS } from '../shared/skins.js'
 
 export const GAME_ID = 'omgo-warfare'
 
-const GAME = {
+export const WARFARE_GAME = {
   id: GAME_ID,
   name: 'OMGO WARFARE',
   items: SKINS,
@@ -30,7 +30,7 @@ const GAME = {
 
 export function useProfile() {
   const arcade = useArcadeStore()
-  arcade.registerGame(GAME)
+  arcade.registerGame(WARFARE_GAME)
 
   // Lesesicht für die Oberfläche – alle Werte kommen reaktiv aus dem Store
   const state = {

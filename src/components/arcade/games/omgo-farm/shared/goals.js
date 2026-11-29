@@ -1,13 +1,14 @@
-// Meilensteine und Tagesaufgaben – die Quellen für globale Arcade-Credits.
+// Meilensteine und Tagesaufgaben – zusammen mit den Aufträgen (orders.js) die Quellen für globale Arcade-Credits.
 //
 // Schutz gegen Credit-Farming:
 //   • Meilensteine gibt es genau einmal (zusätzlich im ArcadeStore vermerkt, überlebt einen Neustart der Farm).
-//   • Tagesaufgaben verlangen echte Arbeit (ernten, gießen, verkaufen …) und geben Credits nur bis zum
-//     Tageslimit CREDITS.dailyCap pro Kalendertag – auch wenn man im Spiel viele Tage durchschläft.
+//   • Tagesaufgaben und Aufträge verlangen echte Arbeit (ernten, gießen, liefern …) und geben Credits nur
+//     bis zum gemeinsamen Tageslimit CREDITS.dailyCap pro Kalendertag – auch wenn man im Spiel viele Tage durchschläft.
 //     Darüber hinaus belohnen sie mit Farm-Talern.
 // Ausgezahlt wird im Store (meta/farmStore.js) über den vorhandenen ArcadeStore (earnCredits).
 import { CREDITS } from './config.js'
 import { CROP_LIST } from './crops.js'
+import { levelOf } from './levels.js'
 
 // Gerätetypen (hier ohne Import von processing.js, um Zyklen zu vermeiden)
 const MACHINE_TYPES = { kettle: 1, mill: 1, cheesepress: 1, oilpress: 1, oven: 1, loom: 1 }
@@ -142,6 +143,38 @@ export const MILESTONES = [
     credits: 50,
   },
   {
+    id: 'first-order',
+    title: 'Erster Kunde',
+    desc: 'Erfülle deinen ersten Auftrag am Marktstand.',
+    stat: 'orders',
+    target: 1,
+    credits: 15,
+  },
+  {
+    id: 'orders-30',
+    title: 'Beliebter Hof',
+    desc: 'Erfülle 30 Aufträge.',
+    stat: 'orders',
+    target: 30,
+    credits: 40,
+  },
+  {
+    id: 'level-5',
+    title: 'Aufsteiger',
+    desc: 'Erreiche Farm-Level 5.',
+    stat: 'level',
+    target: 5,
+    credits: 20,
+  },
+  {
+    id: 'level-10',
+    title: 'Meisterbauer',
+    desc: 'Erreiche Farm-Level 10.',
+    stat: 'level',
+    target: 10,
+    credits: 50,
+  },
+  {
     id: 'week',
     title: 'Eine Woche Farmleben',
     desc: 'Erreiche Tag 7.',
@@ -183,6 +216,12 @@ const TASKS = [
     range: [2, 6],
     coins: 70,
     needs: 'animals',
+  },
+  {
+    type: 'order',
+    title: (n) => `Erfülle ${n} ${n === 1 ? 'Auftrag' : 'Aufträge'} am Marktstand`,
+    range: [1, 3],
+    coins: 60,
   },
   { type: 'pet', title: (n) => `Streichle ${n} Tiere`, range: [1, 4], coins: 40, needs: 'animals' },
   {
@@ -230,6 +269,7 @@ export function trackProgress(state, type, amount, events = []) {
 
 /** Statistikwert für Meilensteine */
 export function statValue(state, stat) {
+  if (stat === 'level') return levelOf(state.xp ?? 0)
   if (stat === 'cropKinds')
     return Object.keys(state.stats.crops ?? {}).filter((k) => state.stats.crops[k] > 0).length
   return state.stats[stat] ?? 0

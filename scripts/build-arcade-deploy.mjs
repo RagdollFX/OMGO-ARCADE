@@ -91,7 +91,7 @@ fs.writeFileSync(
 )
 
 // Shell-Skript immer mit LF (git auf Windows checkt evtl. mit CRLF aus, das bricht bash)
-for (const name of ['setup.sh', 'setup-home.sh']) {
+for (const name of ['setup.sh', 'setup-home.sh', 'setup-funnel.sh']) {
   const script = fs.readFileSync(path.join(root, 'scripts', 'arcade-deploy', name), 'utf8').replace(/\r\n/g, '\n')
   fs.writeFileSync(path.join(out, name), script, { mode: 0o755 })
 }

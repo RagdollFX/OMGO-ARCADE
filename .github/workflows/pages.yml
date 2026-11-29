@@ -6,7 +6,7 @@
 # Login, Spielstände, Multiplayer und Freunde/Chat (optional):
 #   Settings → Secrets and variables → Actions → Variables → New repository variable
 #     Name:  ARENA_SERVER
-#     Wert:  wss://<domain-des-arena-servers>/warfare-ws
+#     Wert:  https://<domain-des-arena-servers>   (z. B. Tailscale Funnel, siehe scripts/arcade-deploy/setup-funnel.sh)
 #   Danach den Workflow neu starten (Actions → GitHub Pages → Run workflow).
 #   Ohne die Variable startet die Seite direkt im Gast-Modus (nur Einzelspieler).
 name: GitHub Pages

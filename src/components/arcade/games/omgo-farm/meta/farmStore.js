@@ -41,6 +41,8 @@ import { startJob, cancelJob, RECIPES } from '../shared/processing.js'
 import { moveSlot, quickMove } from '../shared/inventory.js'
 import { ITEMS } from '../shared/items.js'
 import { REGION_BY_ID } from '../shared/world.js'
+import { deliverOrder, discardOrder, CUSTOMER_BY_ID } from '../shared/orders.js'
+import { unlocksAt } from '../shared/unlocks.js'
 
 let adapterOverride = null
 /** Nur für Tests: Speicher-Adapter festlegen (vor dem ersten useFarmStore()). */
@@ -68,6 +70,8 @@ export const useFarmStore = defineStore('omgo-farm', () => {
   const toasts = ref([])
   const feed = ref([])
   const icons = shallowRef({})
+  const celebration = ref(null) // Level-Up-Banner { level, coins, unlocks }
+  let celebrateTimer = null
   let dirty = false
   let toastId = 1
 
@@ -144,7 +148,7 @@ export const useFarmStore = defineStore('omgo-farm', () => {
   // ---------- Arcade-Credits (gemeinsames System) ----------
   const arcadeStats = () => arcade.gameStats(GAME_ID)
 
-  /** Gedeckelte Credits (Tagesaufgaben): höchstens CREDITS.dailyCap je Kalendertag */
+  /** Gedeckelte Credits (Tagesaufgaben + Aufträge): zusammen höchstens CREDITS.dailyCap je Kalendertag */
   function grantCapped(amount, reason) {
     const s = arcadeStats()
     const today = dateKey()
@@ -182,6 +186,22 @@ export const useFarmStore = defineStore('omgo-farm', () => {
       'success',
     )
     touch()
+  }
+
+  /** Level-Aufstieg feiern (Banner mit Freischaltungen). Der Taler-Bonus ist schon gutgeschrieben. */
+  function celebrate({ level, coins }) {
+    celebration.value = { level, coins, unlocks: unlocksAt(level) }
+    clearTimeout(celebrateTimer)
+    celebrateTimer = setTimeout(() => (celebration.value = null), 5200)
+    touch()
+  }
+
+  /** Events aus Spiellogik-Aufrufen der Oberfläche (Aufgaben erledigt, Level erreicht) */
+  function handleEvents(events = []) {
+    for (const e of events) {
+      if (e.type === 'task') completeTask(e.task)
+      else if (e.type === 'levelUp') celebrate(e)
+    }
   }
 
   function checkMilestones() {
@@ -228,12 +248,12 @@ export const useFarmStore = defineStore('omgo-farm', () => {
     const s = state.value.inventory.slots[index]
     const name = s ? ITEMS[s.id]?.name : ''
     const res = sellSlot(state.value, index, qty)
-    for (const e of res.events ?? []) if (e.type === 'task') completeTask(e.task)
+    handleEvents(res.events)
     return result(res, res.ok ? `${res.n}× ${name} verkauft · +${res.total} Taler` : null)
   }
   function sellAll() {
     const res = sellAllProduce(state.value)
-    for (const e of res.events ?? []) if (e.type === 'task') completeTask(e.task)
+    handleEvents(res.events)
     if (!res.ok)
       return result({
         ok: false,
@@ -242,6 +262,22 @@ export const useFarmStore = defineStore('omgo-farm', () => {
       })
     return result(res, `${res.n} Waren verkauft · +${res.total} Taler`)
   }
+
+  // ---------- Auftragsbrett ----------
+  function deliver(k) {
+    const res = deliverOrder(state.value, k)
+    if (!res.ok) return result(res)
+    const o = res.order
+    const credits = grantCapped(o.credits, `farm:order:${o.who}`)
+    handleEvents(res.events)
+    return result(
+      res,
+      `${CUSTOMER_BY_ID[o.who]?.name ?? 'Kunde'} ist begeistert! · +${o.coins} Taler · +${o.xp} XP${credits ? ` · +${credits} Credits` : ' (Credit-Limit für heute erreicht)'}`,
+    )
+  }
+  const discard = (k) =>
+    result(discardOrder(state.value, k), 'Auftrag abgelehnt – bald kommt ein neuer Kunde.')
+
   const upgrade = (tool) => result(upgradeTool(state.value, tool), 'Werkzeug verbessert!')
   const expand = (regionId) =>
     result(buyExpansion(state.value, regionId), `${REGION_BY_ID[regionId]?.name} gehört jetzt dir!`)
@@ -300,6 +336,7 @@ export const useFarmStore = defineStore('omgo-farm', () => {
     toasts,
     feed,
     icons,
+    celebration,
     arcade,
     load,
     save,
@@ -311,11 +348,16 @@ export const useFarmStore = defineStore('omgo-farm', () => {
     toast,
     addFeed,
     completeTask,
+    celebrate,
+    handleEvents,
+    grantCapped,
     checkMilestones,
     recordSession,
     buy,
     sell,
     sellAll,
+    deliver,
+    discard,
     upgrade,
     expand,
     adopt,

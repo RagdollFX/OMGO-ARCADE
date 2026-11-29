@@ -34,6 +34,8 @@ import { animalsNewDay } from './animals.js'
 import { createRng } from './rng.js'
 import { newDailyTasks, trackProgress } from './goals.js'
 import { machinesNewDay, jobReady, collectJob, RECIPES } from './processing.js'
+import { gainXp } from './levels.js'
+import { createOrders, refreshOrders } from './orders.js'
 
 export const DEFAULT_SETTINGS = {
   quality: 'high',
@@ -82,14 +84,18 @@ export function createFarmState(seed = (Date.now() % 2147483647) | 0) {
       petted: 0,
       expansions: 0,
       days: 1,
+      orders: 0,
       crops: {},
     },
+    xp: 0,
+    orders: null,
     goals: { done: [], daily: null },
     unlocks: {},
     edgeObjects: true, // Waldrand liegt als echte Objekte im Spielstand
   }
   for (const [id, n] of START.items) addItem(state.inventory, id, n)
   state.goals.daily = newDailyTasks(state, createRng(seed + 1))
+  createOrders(state)
   return state
 }
 
@@ -168,7 +174,7 @@ export function rainWaterAll(state) {
 }
 
 /**
- * Spielzeit vorrücken (Minuten). Gibt { rainStarted, weatherChanged, exhausted } zurück.
+ * Spielzeit vorrücken (Minuten). Gibt { rainStarted, weatherChanged, exhausted, ordersChanged } zurück.
  * exhausted: 2:00 erreicht – der Client schickt den Farmer ins Bett.
  */
 export function tickTime(state, minutes) {
@@ -179,6 +185,7 @@ export function tickTime(state, minutes) {
     weatherChanged: before !== after,
     rainStarted: before !== 'rain' && after === 'rain',
     exhausted: state.time >= TIME.dayEnd,
+    ordersChanged: refreshOrders(state), // neue Kunden am Auftragsbrett
   }
   if (out.rainStarted) rainWaterAll(state)
   return out
@@ -199,7 +206,7 @@ export function greenhouseCovers(state, i, j) {
   return false
 }
 
-/** Tageswechsel (Schlafen): Wachstum, Tiere, Wetter, neues Unkraut, Tagesaufgaben. */
+/** Tageswechsel (Schlafen): Wachstum, Tiere, Wetter, neues Unkraut, Tagesaufgaben, Aufträge. */
 export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7919)) {
   const events = []
   for (const [k, s] of Object.entries(state.soil)) {
@@ -240,6 +247,7 @@ export function advanceDay(state, rt, rng = createRng(state.seed + state.day * 7
     placed++
   }
   state.goals.daily = newDailyTasks(state, rng)
+  refreshOrders(state, true) // am Morgen sind alle freien Plätze am Auftragsbrett wieder besetzt
   events.push({ type: 'newDay', day: state.day })
   return events
 }
@@ -475,6 +483,7 @@ export function performAction(state, rt, action, ctx) {
         { type: 'gain', items: items.filter(([, k]) => k > 0), ...at },
       )
       trackProgress(state, 'harvest', n, events)
+      gainXp(state, c.xp ?? 1, events)
       return { ok: true, events }
     }
     case 'forage': {

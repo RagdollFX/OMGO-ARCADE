@@ -107,9 +107,10 @@ export const WEATHER_PATTERNS = [
 ]
 
 // ---------- Globale Arcade-Credits ----------
-// Farm-Taler sind die eigene Währung; Arcade-Credits gibt es nur für Meilensteine (einmalig) und
-// Tagesaufgaben – zusätzlich pro Kalendertag gedeckelt, damit Schlafen + Wiederholen keine Credit-Farm wird.
-export const CREDITS = { dailyCap: 45, taskReward: 5, tasksPerDay: 3 }
+// Farm-Taler sind die eigene Währung; Arcade-Credits gibt es für Meilensteine (einmalig), Tagesaufgaben
+// und erfüllte Aufträge. Aufgaben und Aufträge teilen sich ein Limit pro Kalendertag, damit Schlafen +
+// Wiederholen keine Credit-Farm wird. Aufträge geben je nach Warenwert orderMin…orderMax Credits.
+export const CREDITS = { dailyCap: 60, taskReward: 5, tasksPerDay: 3, orderMin: 2, orderMax: 6 }
 
 // ---------- Sonstiges ----------
 export const DEBRIS = { perDay: [1, 3], max: 45 } // Unkraut/Steine, die über Nacht im Hof auftauchen

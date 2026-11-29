@@ -1,5 +1,6 @@
 // Wirtschaft: Shop, Verkauf, Gebäude, Grundstücke, Tiere und Werkzeug-Upgrades.
 // Kosten sind { coins, wood, stone } – Holz und Stein kommen aus dem Inventar.
+// minLevel: ab diesem Farm-Level kaufbar/baubar (levels.js, Übersicht in unlocks.js).
 // Die Farm-Währung (Taler) ist unabhängig von den globalen Arcade-Credits.
 import { TOOL_LEVELS } from './config.js'
 import { CROPS } from './crops.js'
@@ -9,8 +10,10 @@ import { REGION_BY_ID } from './world.js'
 import { ANIMALS, addAnimal, homesWithRoom } from './animals.js'
 import { trackProgress } from './goals.js'
 import { MACHINES } from './processing.js'
+import { levelOfState } from './levels.js'
 
 export const SHOP_TABS = [
+  { id: 'orders', name: 'Aufträge', icon: 'mdi-clipboard-text-outline' },
   { id: 'seeds', name: 'Saatgut', icon: 'mdi-sprout' },
   { id: 'animals', name: 'Tiere', icon: 'mdi-cow' },
   { id: 'decor', name: 'Deko', icon: 'mdi-flower' },
@@ -20,33 +23,41 @@ export const SHOP_TABS = [
 
 export const SHOP_ITEMS = {
   seeds: [
-    ...Object.values(CROPS).map((c) => ({ id: `seed-${c.id}`, minDay: c.minDay })),
-    ...['pine', 'birch', 'oak', 'cherry', 'apple'].map((k) => ({ id: `sapling-${k}`, minDay: 1 })),
-    { id: 'hay', minDay: 1 },
+    ...Object.values(CROPS).map((c) => ({ id: `seed-${c.id}`, minLevel: c.minLevel })),
+    ...['pine', 'birch', 'oak', 'cherry', 'apple'].map((k) => ({
+      id: `sapling-${k}`,
+      minLevel: 1,
+    })),
+    { id: 'hay', minLevel: 1 },
   ],
   decor: ['fence', 'path', 'crate', 'barrel', 'planter', 'bench', 'scarecrow', 'lantern'].map(
-    (id) => ({ id, minDay: 1 }),
+    (id) => ({ id, minLevel: 1 }),
   ),
 }
 
 export const BUILDINGS = {
   coop: {
+    minLevel: 3,
     cost: { coins: 900, wood: 40, stone: 10 },
     desc: 'Ein gemütlicher Stall für bis zu 6 Hühner. Hühner legen jeden Tag ein Ei, wenn du sie fütterst.',
   },
   barn: {
+    minLevel: 6,
     cost: { coins: 2400, wood: 80, stone: 35 },
     desc: 'Platz für bis zu 6 Kühe und Schafe. Kühe geben Milch, Schafe alle zwei Tage Wolle.',
   },
   well: {
+    minLevel: 2,
     cost: { coins: 450, stone: 25 },
     desc: 'Fülle deine Gießkanne direkt neben den Feldern auf.',
   },
   shed: {
+    minLevel: 4,
     cost: { coins: 1200, wood: 60, stone: 20 },
     desc: 'Erweitert dein Inventar um 9 Plätze.',
   },
   greenhouse: {
+    minLevel: 9,
     cost: { coins: 3500, wood: 40, stone: 60 },
     desc: 'Bewässert alle Beete im Umkreis von 3 Feldern jede Nacht automatisch.',
   },
@@ -104,7 +115,8 @@ export function pay(state, cost = {}) {
   return true
 }
 
-export const isAvailable = (state, entry) => state.day >= (entry.minDay ?? 1)
+export const isAvailable = (state, entry) => levelOfState(state) >= (entry?.minLevel ?? 1)
+const levelFail = (entry) => fail(`Ab Farm-Level ${entry.minLevel} verfügbar`)
 
 export function buyItem(state, id, qty = 1) {
   const it = ITEMS[id]
@@ -165,6 +177,7 @@ export function upgradeTool(state, tool) {
 export function buyExpansion(state, regionId) {
   const r = REGION_BY_ID[regionId]
   if (!r?.cost || state.regions[regionId]) return fail('Schon gekauft')
+  if (!isAvailable(state, r)) return levelFail(r)
   if (state.coins < r.cost) return fail('Nicht genug Taler')
   state.coins -= r.cost
   state.regions[regionId] = true
@@ -191,6 +204,7 @@ export function buyAnimal(state, kind, name) {
 export function buyMachine(state, type) {
   const mc = MACHINES[type]
   if (!mc) return fail('Unbekanntes Gerät')
+  if (!isAvailable(state, mc)) return levelFail(mc)
   if (spaceFor(state.inventory, type) < 1) return fail('Kein Platz im Inventar')
   if (!pay(state, mc.cost)) return fail(`Es fehlen ${missingFor(state, mc.cost).join(', ')}`)
   addItem(state.inventory, type, 1)
@@ -203,6 +217,8 @@ export function buildingStatus(state, type) {
   if (!b) return { ok: false, error: 'Unbekannt' }
   if (state.objects.some((o) => o.type === type))
     return { ok: false, built: true, error: 'Bereits gebaut' }
+  if (!isAvailable(state, b))
+    return { ok: false, locked: true, error: `Ab Farm-Level ${b.minLevel} verfügbar` }
   if (!canPay(state, b.cost))
     return { ok: false, error: `Es fehlen ${missingFor(state, b.cost).join(', ')}` }
   return { ok: true }

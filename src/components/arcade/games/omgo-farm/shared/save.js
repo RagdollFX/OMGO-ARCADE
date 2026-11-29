@@ -9,6 +9,8 @@ import { ANIMALS } from './animals.js'
 import { RECIPES, MAX_BATCH } from './processing.js'
 import { REGION_BY_ID, regionAt, W, H } from './world.js'
 import { createFarmState, DEFAULT_SETTINGS } from './farm.js'
+import { estimateXp } from './levels.js'
+import { createOrders, refreshOrders, sanitizeOrders } from './orders.js'
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d)
@@ -211,5 +213,12 @@ export function loadSave(raw) {
       }
   }
   s.unlocks = isObj(data.unlocks) ? { ...data.unlocks } : {}
+
+  // Farm-Level: ältere Stände ohne XP bekommen eine Schätzung aus ihren Statistiken
+  s.xp = Number.isFinite(data.xp) ? int(data.xp, 0, 0) : estimateXp(s.stats)
+  // Auftragsbrett: geprüft übernehmen oder (ältere Stände) neu anlegen
+  s.orders = sanitizeOrders(data.orders)
+  if (s.orders) refreshOrders(s)
+  else createOrders(s)
   return { state: s, settings: sanitizeSettings(data.settings) }
 }

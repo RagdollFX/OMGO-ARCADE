@@ -6,6 +6,7 @@
 //   r Rezept-ID · n Portionen · d verbleibende Nächte (0 = fertig zum Abholen)
 import { addItem, countItem, removeItem, spaceFor } from './inventory.js'
 import { trackProgress } from './goals.js'
+import { gainXp } from './levels.js'
 
 export const MAX_BATCH = 5
 
@@ -16,6 +17,7 @@ export const RECIPES = {
     in: [['strawberry', 3]],
     out: 'jam',
     nights: 1,
+    xp: 4,
   },
   sauce: {
     machine: 'kettle',
@@ -23,9 +25,17 @@ export const RECIPES = {
     in: [['tomato', 3]],
     out: 'sauce',
     nights: 1,
+    xp: 4,
   },
-  cheese: { machine: 'cheesepress', name: 'Käse', in: [['milk', 1]], out: 'cheese', nights: 1 },
-  flour: { machine: 'mill', name: 'Mehl', in: [['wheat', 3]], out: 'flour', nights: 1 },
+  cheese: {
+    machine: 'cheesepress',
+    name: 'Käse',
+    in: [['milk', 1]],
+    out: 'cheese',
+    nights: 1,
+    xp: 5,
+  },
+  flour: { machine: 'mill', name: 'Mehl', in: [['wheat', 3]], out: 'flour', nights: 1, xp: 2 },
   bread: {
     machine: 'oven',
     name: 'Bauernbrot',
@@ -35,6 +45,7 @@ export const RECIPES = {
     ],
     out: 'bread',
     nights: 1,
+    xp: 6,
   },
   pie: {
     machine: 'oven',
@@ -46,40 +57,48 @@ export const RECIPES = {
     ],
     out: 'pie',
     nights: 2,
+    xp: 12,
   },
-  cloth: { machine: 'loom', name: 'Wollstoff', in: [['wool', 2]], out: 'cloth', nights: 1 },
+  cloth: { machine: 'loom', name: 'Wollstoff', in: [['wool', 2]], out: 'cloth', nights: 1, xp: 8 },
   oil: {
     machine: 'oilpress',
     name: 'Sonnenblumenöl',
     in: [['sunflower', 3]],
     out: 'oil',
     nights: 1,
+    xp: 6,
   },
 }
 
-/** Geräte: Kosten (Werkstatt im Bau-Menü) und Beschreibung */
+/** Geräte: Kosten (Werkstatt im Bau-Menü), Freischalt-Level und Beschreibung */
 export const MACHINES = {
   kettle: {
+    minLevel: 3,
     cost: { coins: 600, wood: 10, stone: 15 },
     desc: 'Kocht Erdbeeren zu Marmelade und Tomaten zu Soße ein.',
   },
   mill: {
+    minLevel: 4,
     cost: { coins: 900, wood: 35, stone: 20 },
     desc: 'Mahlt Weizen zu feinem Mehl – Grundlage für Brot und Kuchen.',
   },
   cheesepress: {
+    minLevel: 7,
     cost: { coins: 1400, wood: 30, stone: 10 },
     desc: 'Presst aus frischer Milch würzigen Käse.',
   },
   oilpress: {
+    minLevel: 5,
     cost: { coins: 1200, wood: 25, stone: 25 },
     desc: 'Presst Sonnenblumenkerne zu goldenem Öl.',
   },
   oven: {
+    minLevel: 5,
     cost: { coins: 1600, wood: 15, stone: 45 },
     desc: 'Backt Bauernbrot und Kürbiskuchen.',
   },
   loom: {
+    minLevel: 8,
     cost: { coins: 1800, wood: 50, stone: 0 },
     desc: 'Webt aus Wolle weichen Stoff.',
   },
@@ -134,6 +153,7 @@ export function collectJob(state, uid) {
     { type: 'gain', items: [[r.out, n]], ...at },
   ]
   trackProgress(state, 'craft', n, events)
+  gainXp(state, (r.xp ?? 3) * n, events)
   return { ok: true, events, item: r.out, n }
 }
 

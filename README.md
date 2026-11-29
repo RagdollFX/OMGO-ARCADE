@@ -26,6 +26,8 @@ npm install
 | `npm run build:pages` | statische Version für GitHub Pages nach `dist-pages/` |
 | `npm run build:artifact` | statische Version für ein Claude-Artifact nach `dist-artifact/` (immer Gast-Modus) |
 | `npm run deploy:build` | Deploy-Paket für eine eigene VM nach `deploy/omgo-arcade/` |
+| `npm run crawler:report` | Spielanalyse OMGO CRAWLER: wo Spieler sterben, was hakt (aus `data/arcade.db`, siehe `docs/crawler-itemsystem.md`) |
+| `npm run arcade:admin -- <Name>` | Admin-Recht geben (`--revoke` entzieht es, `--list` zeigt alle Admins) |
 | `npm run thumbs:public` | Thumbnail-Auswahl für OMGO MEMORY neu erzeugen (`thumbs-public/`, nur lokal) |
 | `npm test` | alle Tests (`npm run test:<spiel>` für einzelne Spiele) |
 
@@ -106,3 +108,8 @@ tests/                         node --test, pro Spiel ein Ordner
 ```
 
 Accounts und Spielstände liegen lokal in `data/arcade.db` (nicht im Repository).
+
+Admins (`users.is_admin`, vergeben mit `npm run arcade:admin -- <Name>`) sehen im Automaten oben rechts den
+Knopf **ADMIN** (oder Taste **F9**, auch mitten im Spiel): Credits, alle Items/Skins und spielspezifische Cheats
+(Farm-Taler und -Level, Pet-Bedürfnisse, Crawler-Freischaltungen, Rekorde …), siehe
+`src/components/arcade/core/admin.js`. Das Recht steuert nur die Sichtbarkeit – der Server prüft Spielstände nicht.

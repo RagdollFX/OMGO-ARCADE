@@ -49,6 +49,7 @@ import {
   greenhouseCovers,
 } from '../shared/farm.js'
 import { feedAnimal, petAnimal, collectProduct, ANIMALS } from '../shared/animals.js'
+import { gainXp } from '../shared/levels.js'
 import { trackProgress } from '../shared/goals.js'
 import { tileIndex, isWaterAt, HOUSE_DOOR, pondDist, regionAt } from '../shared/world.js'
 
@@ -605,6 +606,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
           if (res.ok) {
             events.push({ type: 'gain', items: [[res.item, res.n]] })
             trackProgress(st, 'collect', res.n, events)
+            gainXp(st, 3 * res.n, events)
             audio.play('pickup')
             if (pos) popItem(res.item, pos.x, pos.height + 0.2, pos.z)
           } else if (res.error) onEvent('toast', { text: res.error, kind: 'warn' })
@@ -815,6 +817,9 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
         case 'task':
           store.completeTask(e.task)
           audio.play('task')
+          break
+        case 'levelUp':
+          store.celebrate(e) // Banner + Fanfare in OmgoFarm.vue
           break
         case 'world':
           worldChanged = worldChanged ?? []
@@ -1141,6 +1146,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
 
     if (timeRuns) {
       const res = tickTime(st, dt * gameMinutesPerSecond(store.settings.dayLength))
+      if (res.ordersChanged) store.touch()
       if (res.rainStarted) {
         world.refreshSoil()
         onEvent('toast', {

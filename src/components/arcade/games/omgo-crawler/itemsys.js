@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { TILE, WALL_H } from './config.js'
 import { createRng, FLOOR, WALL, isWall, lineOfSight } from './dungeon.js'
 import {
-  activeSets, AMPULLE_COLORS, AMPULLE_SLOTS, AMPULLEN, assignAmpullen, CHARGE, createPools, DROPS, ITEMS, pactChance, pactPrice, PRICES, ROOMS, SETS,
+  activeSets, describe, AMPULLE_COLORS, AMPULLE_SLOTS, AMPULLEN, assignAmpullen, CHARGE, createPools, DROPS, ITEMS, pactChance, pactPrice, PRICES, ROOMS, SETS,
 } from './items.js'
 
 const PICK_R = 0.95 // Abstand, ab dem man etwas aufhebt
@@ -212,6 +212,8 @@ export function createItemSystem(ctx) {
   const has = (k) => fx.get(k) ?? 0
   const say = (t, d) => ctx.say(t, d)
   const luck = () => ctx.luck()
+  // Spielanalyse (telemetry.js): Ereignisse an das Run-Protokoll im Engine
+  const track = (type, data) => ctx.track?.(type, data)
 
   // Ziehen ohne Wiederholung: nichts, was auf dieser Ebene schon gezogen wurde, auf einem Sockel liegt oder getragen
   // wird (wichtig, wenn ein dünner Pool auf 'schatz' zurückfällt, wo das Item noch ungesehen ist)
@@ -261,7 +263,8 @@ export function createItemSystem(ctx) {
       addFx(SETS[s].effects)
       if (!before.has(s)) {
         stats.transforms++
-        banner = { title: `WANDLUNG: ${SETS[s].name}`, text: SETS[s].short, big: true, until: time() + 4 }
+        track('set', { name: SETS[s].name })
+        banner = { title: `WANDLUNG: ${SETS[s].name}`, text: SETS[s].short, desc: SETS[s].desc, big: true, until: time() + 5 }
         audio.transform()
         ctx.shake(0.5)
       }
@@ -313,6 +316,7 @@ export function createItemSystem(ctx) {
     floorState = { treasureTaken: false, altarSpawned: false, altarTaken: false, damaged: false, pitRooms: [], curse: [], revealed: false, elite: d.enemies.some((e) => e.elite) }
     if (has('keyring')) {
       inv.keys++
+      track('key', {})
       ctx.addFeed('+1 SCHLÜSSEL', '#ffd84a')
     }
     // lose Pickups aus dem Generator
@@ -328,7 +332,7 @@ export function createItemSystem(ctx) {
         const choice = floor >= ROOMS.treasureChoiceFrom && r.slots.length >= 3
         const slots = choice ? [r.slots[1], r.slots[2]] : [r.slots[0]]
         const group = choice ? `treasure-${floor}` : null
-        for (const s of slots) spawnPedestal(s.x, s.y, { type: 'item', id: drawItem('schatz', { floor, rng }) }, { pool: 'schatz', group })
+        for (const s of slots) spawnPedestal(s.x, s.y, { type: 'item', id: drawItem('schatz', { floor, rng }) }, { pool: 'schatz', group, room: 'treasure' })
       } else if (r.role === 'shop') {
         const offers = [
           { type: 'item', id: drawItem('kraemer', { floor, rng, type: 'passive' }) },
@@ -340,16 +344,16 @@ export function createItemSystem(ctx) {
         offers.forEach((c, i) => {
           const s = r.slots[i]
           if (!s || !c || (c.type === 'item' && !c.id)) return
-          spawnPedestal(s.x, s.y, c, { pool: 'kraemer', style: 'shop', price: { teeth: priceOf(c) } })
+          spawnPedestal(s.x, s.y, c, { pool: 'kraemer', style: 'shop', price: { teeth: priceOf(c) }, room: 'shop' })
         })
       } else if (r.role === 'secret') {
         spawnCrack(r)
-        if (rng() < 0.7) spawnPedestal(r.cx, r.cy, { type: 'item', id: drawItem('geheim', { floor, rng }) }, { pool: 'geheim' })
-        else spawnPedestal(r.cx, r.cy, { type: 'teeth', amount: 5 + Math.floor(rng() * 4) }, { pool: null })
+        if (rng() < 0.7) spawnPedestal(r.cx, r.cy, { type: 'item', id: drawItem('geheim', { floor, rng }) }, { pool: 'geheim', room: 'secret' })
+        else spawnPedestal(r.cx, r.cy, { type: 'teeth', amount: 5 + Math.floor(rng() * 4) }, { pool: null, room: 'secret' })
       } else if (r.role === 'curse') {
         spawnThorns(r)
         if (rng() < 0.5) spawnChest(tileCenter(r.cx), tileCenter(r.cy), true)
-        else spawnPedestal(r.cx, r.cy, { type: 'item', id: drawItem('blut', { floor, rng }) }, { pool: 'blut', style: 'altar' })
+        else spawnPedestal(r.cx, r.cy, { type: 'item', id: drawItem('blut', { floor, rng }) }, { pool: 'blut', style: 'altar', room: 'curse' })
       } else if (r.role === 'pit') {
         const gate = spawnGate(r, false)
         floorState.pitRooms.push({ room: r, gate, state: 'idle', wave: 0, list: [], delay: 0 })
@@ -368,7 +372,7 @@ export function createItemSystem(ctx) {
 
   const priceOf = (c) => (c.type === 'item' ? (ITEMS[c.id].type === 'talisman' ? PRICES.talisman : PRICES.item) : PRICES[c.type] ?? 5)
 
-  function spawnPedestal(tx, ty, content, { pool = null, style = 'stone', price = null, group = null } = {}) {
+  function spawnPedestal(tx, ty, content, { pool = null, style = 'stone', price = null, group = null, room = null } = {}) {
     const g = new THREE.Group()
     const base = new THREE.Mesh(geos.pedestal, mats[style] ?? mats.stone)
     base.position.y = 0.425
@@ -390,7 +394,7 @@ export function createItemSystem(ctx) {
     const z = tileCenter(ty)
     g.position.set(x, 0, z)
     scene.add(g)
-    const p = { kind: 'pedestal', tx, ty, x, z, mesh: g, holder, content: null, pool, style, price, group, needLeave: false }
+    const p = { kind: 'pedestal', tx, ty, x, z, mesh: g, holder, content: null, pool, style, price, group, room, needLeave: false }
     setContent(p, content)
     floorObjs.push(p)
     ctx.world?.obstacles.push({ x, z, r: 0.3, pedestal: p })
@@ -507,6 +511,7 @@ export function createItemSystem(ctx) {
       fxObjs.push({ kind: 'debris', mesh: m, vel: new THREE.Vector3((Math.random() - 0.5) * 5, Math.random() * 3, (Math.random() - 0.5) * 5), life: 3 })
     }
     stats.secrets++
+    track('room', { role: 'secret', state: 'done' })
     say('GEHEIMKAMMER!', 2.5)
   }
 
@@ -537,8 +542,9 @@ export function createItemSystem(ctx) {
   }
 
   // ---------- Aufheben ----------
-  function takeItem(id, charge = 0) {
+  function takeItem(id, charge = 0, src = 'debug') {
     const it = ITEMS[id]
+    track('item', { id, src })
     const first = !inv.collected.has(id)
     pools.take(id)
     let dropped = null
@@ -557,7 +563,7 @@ export function createItemSystem(ctx) {
       if (p?.armor) player.armor += p.armor
     }
     if (it.type !== 'talisman') inv.collected.add(id)
-    banner = { title: it.name.toUpperCase(), text: it.short, until: time() + 3.2 }
+    banner = { title: it.name.toUpperCase(), text: it.short, desc: describe(id), until: time() + 4.5 }
     audio.item(it.quality)
     ctx.jolt(0.4)
     ctx.onDiscover?.(id)
@@ -587,10 +593,15 @@ export function createItemSystem(ctx) {
     if (c.type === 'ampulle' && inv.ampullen.length >= AMPULLE_SLOTS) return refuse('KEIN PLATZ FÜR AMPULLEN')
     if (c.type === 'health' && player.hp >= player.maxHp) return refuse('DU BIST UNVERSEHRT')
     pay?.()
-    if (p.price?.teeth) audio.buy()
+    if (p.price?.teeth) {
+      audio.buy()
+      track('buy', { price: p.price.teeth })
+    }
+    if (p.room) track('room', { role: p.room, state: 'done' })
     if (c.type === 'item') {
-      const dropped = takeItem(c.id, c.charge ?? 0)
+      const dropped = takeItem(c.id, c.charge ?? 0, p.pool ?? '?')
       if (p.style === 'altar' && p.pact) {
+        track('pact', { id: c.id })
         stats.pacts++
         inv.pactsTaken++
         if (floorState) floorState.altarTaken = true
@@ -603,6 +614,7 @@ export function createItemSystem(ctx) {
     } else {
       if (c.type === 'key') {
         inv.keys++
+        track('key', {})
         audio.key()
       } else if (c.type === 'health') {
         player.hp = Math.min(player.maxHp, player.hp + 25)
@@ -613,6 +625,7 @@ export function createItemSystem(ctx) {
         audio.pickup()
       } else if (c.type === 'teeth') {
         inv.teeth += c.amount
+        track('teeth', { n: c.amount })
         ctx.addFeed(`+${c.amount} ZÄHNE`, '#f0e8d8')
         audio.tooth()
       }
@@ -637,6 +650,7 @@ export function createItemSystem(ctx) {
     if (!o.free) {
       if (inv.keys <= 0) return refuse('SCHLÜSSEL NÖTIG')
       inv.keys--
+      track('key', { used: true })
       audio.key()
     }
     o.open = true
@@ -832,8 +846,9 @@ export function createItemSystem(ctx) {
   function tryRevive() {
     if (!has('revive') || inv.revived) return false
     inv.revived = true
+    track('revive')
     player.hp = 50
-    banner = { title: 'ZWEITES HERZ', text: 'Noch nicht.', big: true, until: time() + 3 }
+    banner = { title: 'ZWEITES HERZ', text: 'Noch nicht.', desc: 'Du stehst mit 50 Leben wieder auf.', big: true, until: time() + 3 }
     audio.transform()
     return true
   }
@@ -852,6 +867,7 @@ export function createItemSystem(ctx) {
         spawnPedestal(s.x, s.y, { type: 'item', id: drawItem('schrein', { floor: d.floor, rng }) }, { pool: 'schrein', style: 'shrine', group: n > 1 ? `shrine-${d.floor}` : null })
       }
       say('EIN RELIQUIENSCHREIN ERSCHEINT AM TOR', 3)
+      track('pactOffer', { kind: 'shrine' })
     } else {
       const n = Math.min(d.pactSpots.length, rng() < 0.5 ? 3 : 2)
       for (let i = 0; i < n; i++) {
@@ -860,12 +876,15 @@ export function createItemSystem(ctx) {
         p.pact = true
       }
       floorState.altarSpawned = true
+      track('pactOffer', { kind: 'altar' })
       say('EIN BLUTALTAR ERSCHEINT AM TOR', 3)
     }
     audio.open()
   }
 
   function onFloorLeave() {
+    // liegen gelassene Items (für die Analyse: was wollen Spieler nicht?)
+    for (const o of floorObjs) if (o.kind === 'pedestal' && o.content?.type === 'item') track('left', { id: o.content.id, src: o.pool ?? '?' })
     if (floorState?.altarSpawned && !floorState.altarTaken) inv.skipped++
   }
 
@@ -904,7 +923,7 @@ export function createItemSystem(ctx) {
     }
     ctx.resolveOverkill()
     for (const o of floorObjs) if (o.kind === 'crack' && !o.broken && Math.hypot(o.x - pos.x, o.z - pos.z) < r + TILE * 0.6) breakWall(o)
-    if (selfDamage && !has('blastProof') && Math.hypot(player.x - pos.x, player.z - pos.z) < r * 0.6) ctx.hurtPlayer(8, pos.x, pos.z)
+    if (selfDamage && !has('blastProof') && Math.hypot(player.x - pos.x, player.z - pos.z) < r * 0.6) ctx.hurtPlayer(8, pos.x, pos.z, null, 'explosion')
   }
 
   function lightning(from, point, dmg) {
@@ -1028,6 +1047,7 @@ export function createItemSystem(ctx) {
     const ok = ACTIVES[effect]?.()
     if (ok === false) return refuse('NICHTS IN REICHWEITE')
     a.charge = 0
+    track('active', { id: a.id })
     audio.active()
     ctx.jolt(0.5)
   }
@@ -1138,10 +1158,11 @@ export function createItemSystem(ctx) {
     if (!inv?.ampullen.length) return
     const color = inv.ampullen.shift()
     const effect = ampulleMap[color]
+    track('ampulle', { effect })
     const first = !inv.known.has(color)
     inv.known.add(color)
     audio.drink()
-    banner = { title: AMPULLEN[effect].name.toUpperCase(), text: first ? 'Jetzt weißt du es.' : '', until: time() + 2.5 }
+    banner = { title: AMPULLEN[effect].name.toUpperCase(), text: first ? 'Jetzt weißt du es.' : '', desc: AMPULLEN[effect].desc, until: time() + 3 }
     switch (effect) {
       case 'heilung':
         player.hp = Math.min(player.maxHp, player.hp + 40)
@@ -1269,9 +1290,11 @@ export function createItemSystem(ctx) {
         if (o.age > 0.35 && d < PICK_R) {
           if (o.type === 'tooth') {
             inv.teeth++
+            track('teeth', { n: 1 })
             audio.tooth()
           } else if (o.type === 'key') {
             inv.keys++
+            track('key', {})
             audio.key()
             ctx.addFeed('+1 SCHLÜSSEL', '#ffd84a')
           } else {
@@ -1290,6 +1313,7 @@ export function createItemSystem(ctx) {
         if (o.closed && o.needsKey && Math.sqrt(dist2(o)) < 1.9) {
           if (inv.keys > 0) {
             inv.keys--
+            track('key', { used: true })
             o.needsKey = false
             audio.key()
             setGate(o, false)
@@ -1303,7 +1327,8 @@ export function createItemSystem(ctx) {
     for (const o of floorState.curse) {
       const on = ptx === o.tx && pty === o.ty
       if (on && !o.inside) {
-        ctx.hurtPlayer(ROOMS.curse.cost, player.x + o.room.door.dx, player.z + o.room.door.dy)
+        ctx.hurtPlayer(ROOMS.curse.cost, player.x + o.room.door.dx, player.z + o.room.door.dy, null, 'dornen')
+        track('room', { role: 'curse', state: 'done' })
         ctx.blood.spray(tmp.set(player.x, 1.2, player.z), up, 30, 2.5, 0.4)
         say('DIE DORNEN REISSEN DICH AUF', 1.5)
       }
@@ -1354,6 +1379,12 @@ export function createItemSystem(ctx) {
   function updateRooms(dt) {
     const ptx = Math.floor(player.x / TILE)
     const pty = Math.floor(player.z / TILE)
+    // Analyse: welche Sonderräume betreten Spieler überhaupt?
+    for (const r of ctx.dungeon.special) {
+      if (r.entered || ptx < r.x || ptx >= r.x + r.w || pty < r.y || pty >= r.y + r.h) continue
+      r.entered = true
+      track('room', { role: r.role, state: 'entered' })
+    }
     for (const pit of floorState.pitRooms) {
       const r = pit.room
       const inside = ptx >= r.x && ptx < r.x + r.w && pty >= r.y && pty < r.y + r.h
@@ -1371,6 +1402,7 @@ export function createItemSystem(ctx) {
         if (pit.list.every((e) => !e.alive)) {
           if (pit.wave >= ROOMS.pit.waves) {
             pit.state = 'done'
+            track('room', { role: 'pit', state: 'done' })
             setGate(pit.gate, false)
             const pool = rng() < 0.3 ? 'boss' : 'schatz'
             spawnPedestal(r.cx, r.cy, { type: 'item', id: drawItem(pool, { floor: ctx.dungeon.floor, rng }) }, { pool })
@@ -1422,19 +1454,20 @@ export function createItemSystem(ctx) {
       bestD = d
     }
     if (!best) return null
-    if (best.kind === 'chest') return best.free ? 'TRUHE' : 'EISERNE TRUHE · SCHLÜSSEL'
-    if (best.kind === 'gate') return 'GITTER · SCHLÜSSEL'
-    if (best.kind === 'crack') return 'BRÜCHIGE MAUER'
+    if (best.kind === 'chest') return best.free ? { text: 'TRUHE', desc: 'Lauf dagegen, um sie zu öffnen.' } : { text: 'EISERNE TRUHE · SCHLÜSSEL', desc: 'Öffnet sich mit einem Schlüssel: Zähne, Schlüssel, Ampullen, manchmal mehr.' }
+    if (best.kind === 'gate') return { text: 'GITTER · SCHLÜSSEL', desc: 'Öffnet sich mit einem Schlüssel.' }
+    if (best.kind === 'crack') return { text: 'BRÜCHIGE MAUER', desc: 'Bricht unter einem stumpfen Wuchtschlag, einer Explosion oder Schrot aus nächster Nähe.' }
     const c = best.content
     let name = c.type === 'item' ? ITEMS[c.id].name.toUpperCase() : c.type === 'key' ? 'SCHLÜSSEL' : c.type === 'health' ? 'VERBAND +25' : c.type === 'teeth' ? `${c.amount} ZÄHNE` : inv.known.has(c.color) ? AMPULLEN[ampulleMap[c.color]].name.toUpperCase() : `AMPULLE (${AMPULLE_LABEL[c.color]})`
     if (best.pact && c.type === 'item') {
       const p = pactPrice(ITEMS[c.id], player.maxHp)
       name += p.hp ? ` · −${p.hp} MAX-HP` : ` · ${p.teeth} ZÄHNE`
     } else if (best.price?.teeth) name += ` · ${best.price.teeth} ZÄHNE`
-    return name
+    const desc = c.type === 'item' ? describe(c.id) : c.type === 'key' ? 'Öffnet Gitter und eiserne Truhen.' : c.type === 'health' ? 'Heilt 25 Leben.' : c.type === 'teeth' ? 'Zähne sind die Währung beim Krämer.' : inv.known.has(c.color) ? AMPULLEN[ampulleMap[c.color]].desc : 'Unbekannte Wirkung – erst nach dem Trinken weißt du es (Taste Q).'
+    return { text: name, desc }
   }
 
-  const itemView = (id) => ({ id, name: ITEMS[id].name, short: ITEMS[id].short, icon: ITEMS[id].icon })
+  const itemView = (id) => ({ id, name: ITEMS[id].name, short: ITEMS[id].short, desc: describe(id), icon: ITEMS[id].icon })
   function hud() {
     if (!inv) return null
     const t = time()
@@ -1443,10 +1476,10 @@ export function createItemSystem(ctx) {
       keys: inv.keys,
       active: inv.active ? { ...itemView(inv.active.id), charge: inv.active.charge, max: inv.active.max } : null,
       talisman: inv.talisman ? itemView(inv.talisman) : null,
-      ampullen: inv.ampullen.map((c) => ({ color: AMPULLE_COLOR[c], name: inv.known.has(c) ? AMPULLEN[ampulleMap[c]].name : null })),
+      ampullen: inv.ampullen.map((c) => ({ color: AMPULLE_COLOR[c], name: inv.known.has(c) ? AMPULLEN[ampulleMap[c]].name : null, desc: inv.known.has(c) ? AMPULLEN[ampulleMap[c]].desc : null })),
       items: inv.passives.map(itemView),
-      sets: sets.map((s) => SETS[s].name),
-      banner: banner && banner.until > t ? { title: banner.title, text: banner.text, big: !!banner.big, id: banner.until } : null,
+      sets: sets.map((s) => ({ name: SETS[s].name, desc: SETS[s].desc })),
+      banner: banner && banner.until > t ? { title: banner.title, text: banner.text, desc: banner.desc ?? '', big: !!banner.big, id: banner.until } : null,
       prompt: floorState && ctx.mode() === 'play' ? nearestPrompt() : null,
       slowWorld: worldSlow > 0,
     }
@@ -1522,7 +1555,7 @@ export function createItemSystem(ctx) {
       get pools() {
         return pools
       },
-      takeItem: (id) => takeItem(id),
+      takeItem: (id) => takeItem(id, 0, 'debug'),
       blast: (x, z, r = 3, dmg = 50) => blast(new THREE.Vector3(x, 0.7, z), r, dmg),
     },
   }

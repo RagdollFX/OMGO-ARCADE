@@ -9,11 +9,14 @@ Stand: 29.11.2026 · Status: **im Spiel umgesetzt**
 | [dungeon.js](../src/components/arcade/games/omgo-crawler/dungeon.js) | Sonderräume (`special`), Schlüssel, Truhen, Zähne, Elite-Gegner, Pakt-Plätze |
 | [engine.js](../src/components/arcade/games/omgo-crawler/engine.js) | Hooks an Treffer/Kill/Abtrennen/…, Werte aus `computeStats`, Panzer, Elite, Angst-KI |
 | [OmgoCrawler.vue](../src/components/arcade/games/omgo-crawler/OmgoCrawler.vue), [ui/](../src/components/arcade/games/omgo-crawler/ui/) | HUD, Banner, Tab-Übersicht, Sammlung, Steuerung, Statistik/Freischaltung |
-| [tests/crawler/items.test.mjs](../tests/crawler/items.test.mjs) | Tests für Daten, Pools, Werte, Pakte, Ampullen und Sonderräume |
+| [telemetry.js](../src/components/arcade/games/omgo-crawler/telemetry.js), [runlog-store.js](../src/components/arcade/games/omgo-crawler/runlog-store.js), [server/crawler-telemetry.mjs](../server/crawler-telemetry.mjs), [scripts/crawler-report.mjs](../scripts/crawler-report.mjs) | Spielanalyse (Abschnitt 15) |
+| [tests/crawler/items.test.mjs](../tests/crawler/items.test.mjs), [tests/crawler/telemetry.test.mjs](../tests/crawler/telemetry.test.mjs) | Tests für Daten, Pools, Werte, Pakte, Ampullen, Sonderräume und Spielanalyse |
 
 **Entschieden:**
 
-- Item-Beschreibungen sind im Spiel **unsichtbar** (wie bei Isaac). Angezeigt werden nur Name und Kurztext.
+- Item-Beschreibungen sind **sichtbar** (anders als bei Isaac): Name, Kurztext und was das Item genau macht stehen
+  im Banner beim Aufheben, im Hinweis vor dem Sockel, in der Tab-Übersicht und in der Sammlung. (Ursprünglich war
+  „unsichtbar“ entschieden, das wurde am 29.11.2026 geändert.)
 - Items müssen **freigeschaltet** werden. Am Anfang liegt nur ein Grundstock in den Pools.
 - Waffenwechsel nur noch per **Mausrad und Zahlen 1–3**. Dadurch werden **Q** (Ampulle) und **E** (aktives Item)
   frei.
@@ -196,8 +199,8 @@ erlaubt. Eine Wandlung zeigt ein großes Banner und steht in der Tab-Übersicht.
 
 Q = Qualität. Pools: S schatz · K kraemer · B boss · A blut (Altar) · R schrein · G geheim · T truhe
 
-**Kurztext** ist der einzige Text, den der Spieler sieht (Banner beim Aufheben, Tab-Übersicht, Sammlung).
-**Effekt** steht nur intern im Code. **Frei:** „Start“ heißt, das Item liegt von Anfang an im Pool, sonst
+**Kurztext** ist der Flavour-Satz, **Effekt** die Beschreibung (`desc` bzw. `describe(id)` mit Ladung bei aktiven
+Items). Beides sieht der Spieler. Die genauen Texte im Spiel stehen in `items.js`. **Frei:** „Start“ heißt, das Item liegt von Anfang an im Pool, sonst
 steht dort die Bedingung zum Freischalten.
 
 ### Passive Items: Werte
@@ -312,10 +315,9 @@ Die Bedingungen stehen in der Spalte „Frei“ in Abschnitt 10.
 - **Tab-Übersicht:** Icons, Namen und Kurztexte der Items, dazu die aktuellen Endwerte (Schaden, Schlagtempo,
   Reichweite, Wucht, Lauftempo, Glück). An den Werten sieht man, was ein Item verändert hat. Unsichtbare Effekte
   (Explosionen, Blutung …) muss man selbst herausfinden.
-- **Beschreibungen bleiben unsichtbar**, auch nach dem Fund. Der Kurztext ist ein Hinweis und keine Erklärung,
-  z. B. „Schärfer.“ oder „Sie gehen hoch.“. Er sollte so formuliert sein, dass ein aufmerksamer Spieler den
-  Effekt erraten kann.
-- Ampullen sind eine Ausnahme: Nach dem ersten Schluck zeigen sie ihren Namen (z. B. „Blutrausch“), weil die
+- **Beschreibungen sind sichtbar:** im Banner beim Aufheben (gelb unter dem Kurztext), im Hinweis vor jedem
+  Sockel (vor dem Kauf), in der Tab-Übersicht und in der Sammlung. Wandlungen zeigen ihre Wirkung ebenfalls.
+- Ampullen bleiben unbekannt, bis man sie einmal getrunken hat. Danach zeigen sie Namen und Wirkung, weil die
   Zuordnung der Farben jeden Run neu ist.
 
 ## 13. Balancing-Ziele
@@ -342,6 +344,36 @@ und ein Durchlauf im Browser für jeden Raumtyp und jeden Effekt.
 - Balancing im echten Spiel: Gegner-HP ab Ebene 6 eventuell ×(1 + 0,06 · Ebene), Zahn- und Schlüsselraten
 - Der Blut-Pool ist zu Beginn dünn (nur 1 Item frei). Bis mehr freigeschaltet ist, bietet der Blutaltar meist
   Schatz-Items zum kleinen Preis an.
+
+## 15. Spielanalyse (Logging)
+
+Ziel: sehen, wo Spieler gut durchkommen und wo das Spiel nachgebessert werden muss.
+
+**Was aufgezeichnet wird** (je Run, anonym, [telemetry.js](../src/components/arcade/games/omgo-crawler/telemetry.js)):
+zufällige Browser-ID (kein Name, kein Account), Seed, Nahkampfwaffe, Zahl der freigeschalteten Items und je Ebene:
+Zeit, Kills je Gegnertyp und womit, Schaden am Spieler je Quelle (Gegnertyp, Elite, Spucke, Dornen, Explosion),
+Leben am Anfang und Ende, Sonderräume (vorhanden, betreten, erledigt), genommene und liegen gelassene Items mit
+Herkunft, Käufe, Zähne, Schlüssel, Pakte, aktive Items, Ampullen, Wandlungen. Am Ende: Ebene, Punkte, Zeit,
+Todesursache (Quelle des letzten Treffers) oder „abgebrochen“, wenn das Spiel mitten im Run verlassen wird.
+
+**Wohin:** Jeder Run landet lokal im Browser (`omg-crawler-runs`, die letzten 40) und wird an den Arena-Server
+geschickt (`POST /crawler-api/runs`, [server/crawler-telemetry.mjs](../server/crawler-telemetry.mjs)), der ihn
+bereinigt in die Arcade-Datenbank schreibt (Tabelle `crawler_runs`). Ohne Server (GitHub Pages, Artifact) bleiben
+die Runs lokal, nicht verschickte werden beim nächsten Start nachgesendet. Im Dev-Modus gibt es im Titelbildschirm
+„SPIELDATEN EXPORTIEREN (JSON)“.
+
+**Auswerten:** `npm run crawler:report` (Optionen: `--days 7`, `--file runs.json`, `--out bericht.md`, `--json`).
+Der Bericht zeigt:
+
+- **Wo es hakt:** automatische Hinweise, z. B. Engstellen (Ebenen mit deutlich höherer Todesrate und der
+  häufigsten Ursache), Gegner, die einen Großteil der Tode verursachen, ungewöhnlich lange Ebenen, Sonderräume,
+  die kaum gefunden werden, Items, die oft liegen bleiben oder Runs auffällig verkürzen/verlängern, aktive Items,
+  die nie benutzt werden, Waffen-Balance, knappe Schlüssel, ungenutzte Zähne, unbeliebte Pakte
+- je Ebene: erreicht, gestorben, Todesrate, Zeit, Schaden, Leben am Ende, häufigste Todesursache
+- Todesursachen und Schaden je Quelle, Waffen, Sonderräume, Pakte, Wirtschaft, Items (Quote, Ebene Ø, Δ zum Schnitt)
+
+Die Schwellen für die Hinweise stehen in `buildHints` in `telemetry.js`. Damit sie greifen, braucht es einige Runs
+(meist ab 5–8 je Ebene oder Item).
 
 ## Quellen
 

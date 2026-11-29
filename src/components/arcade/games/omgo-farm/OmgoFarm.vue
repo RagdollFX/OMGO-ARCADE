@@ -27,6 +27,8 @@ import { useFarmStore } from './meta/farmStore.js'
 import { createEngine } from './client/engine.js'
 import { WEATHER } from './shared/config.js'
 import { ITEMS, CATEGORY_NAMES } from './shared/items.js'
+import { levelProgress } from './shared/levels.js'
+import { canDeliver } from './shared/orders.js'
 import Hotbar from './ui/Hotbar.vue'
 import InventoryPanel from './ui/InventoryPanel.vue'
 import ShopPanel from './ui/ShopPanel.vue'
@@ -79,7 +81,7 @@ const PANELS = {
 }
 const panelProps = computed(() => {
   const d = store.ui.panelData ?? {}
-  if (store.ui.panel === 'shop') return { tab: d.tab ?? 'seeds' }
+  if (store.ui.panel === 'shop') return { tab: d.tab ?? 'orders' }
   if (store.ui.panel === 'build') return { tab: d.tab ?? 'buildings', region: d.region ?? null }
   if (store.ui.panel === 'animals' || store.ui.panel === 'machine') return { uid: d.uid ?? null }
   return {}
@@ -98,6 +100,30 @@ const isNight = computed(() => store.clock.time >= 20 * 60 || store.clock.time <
 const dayProgress = computed(() => Math.min(1, (store.clock.time - 360) / (1560 - 360)))
 const weather = computed(() => WEATHER[store.clock.weather] ?? WEATHER.sunny)
 const weatherIcons = { sunny: sunnyIcon, cloudy: cloudyIcon, rain: rainIcon }
+const level = computed(() => {
+  store.rev
+  return levelProgress(store.state.xp ?? 0)
+})
+const ordersReady = computed(() => {
+  store.rev
+  return (store.state.orders?.slots ?? []).filter((o) => canDeliver(store.state, o)).length
+})
+const levelTitle = computed(
+  () =>
+    `Farm-Level ${level.value.level}` +
+    (level.value.need ? ` · ${level.value.cur} / ${level.value.need} XP` : ''),
+)
+const celebration = computed(() =>
+  store.celebration
+    ? {
+        ...store.celebration,
+        unlocks: store.celebration.unlocks.map((u) => ({
+          ...u,
+          img: u.icon ? store.iconOf(u.icon) : null,
+        })),
+      }
+    : null,
+)
 const tasksOpen = computed(() => {
   store.rev
   return (store.state.goals.daily?.tasks ?? []).filter((t) => !t.done).length
@@ -263,6 +289,11 @@ watch(
     lastRegions = r
   },
 )
+// Level-Aufstieg: Fanfare (egal ob durch Ernte in der Welt oder durch einen Auftrag im Menü)
+watch(
+  () => store.celebration?.level,
+  (lv) => lv && engine.value?.playSound('build'),
+)
 watch(
   () => ({ ...store.settings }),
   () => engine.value?.applySettings(),
@@ -298,6 +329,8 @@ const TIPS = [
   'Kürbisse brauchen Geduld – und bringen am meisten ein.',
   'Am Marktstand verkaufst du deine Ernte.',
   'Im Haus schläfst du bis zum nächsten Morgen.',
+  'Aufträge am Marktstand zahlen mehr als der Direktverkauf – und bringen XP und Credits.',
+  'Mit jedem Farm-Level schaltest du neue Pflanzen, Gebäude oder Geräte frei.',
 ]
 const tipText = TIPS[Math.floor(Math.random() * TIPS.length)]
 const itemName = (id) => ITEMS[id]?.name ?? id
@@ -348,6 +381,16 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
         <!-- Geld & Menü -->
         <div class="hud-top">
           <div class="hud-money f-card">
+            <button
+              type="button"
+              class="hud-level"
+              :title="levelTitle"
+              :aria-label="levelTitle"
+              @click="togglePanel('goals')"
+            >
+              <b>{{ level.level }}</b>
+              <i class="hud-level__bar"><i :style="{ width: `${level.frac * 100}%` }" /></i>
+            </button>
             <span class="f-coin" title="Farm-Taler"><i />{{ coins.toLocaleString('de-DE') }}</span>
             <span class="hud-money__credits" title="Globale Arcade-Credits"
               ><v-icon size="14">mdi-hexagon-multiple-outline</v-icon
@@ -373,6 +416,12 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
             >
               <img :src="p.icon" alt="" />
               <i v-if="id === 'goals' && tasksOpen" class="hud-menu__dot">{{ tasksOpen }}</i>
+              <i
+                v-if="id === 'shop' && ordersReady"
+                class="hud-menu__dot hud-menu__dot--go"
+                title="Lieferbare Aufträge"
+                >{{ ordersReady }}</i
+              >
             </button>
             <button
               type="button"
@@ -429,6 +478,32 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
             </div>
           </transition-group>
         </div>
+
+        <!-- Level-Aufstieg -->
+        <transition name="flevel">
+          <div
+            v-if="celebration"
+            :key="celebration.level"
+            class="levelup f-card f-window"
+            role="status"
+            @click="store.celebration = null"
+          >
+            <div class="levelup__rays" aria-hidden="true" />
+            <div class="levelup__kicker">Level-Aufstieg!</div>
+            <div class="levelup__level">{{ celebration.level }}</div>
+            <div class="levelup__bonus">
+              <span class="f-coin"><i />+{{ celebration.coins }}</span> Bonus
+            </div>
+            <div v-if="celebration.unlocks.length" class="levelup__unlocks">
+              <span class="levelup__new">Neu:</span>
+              <span v-for="u in celebration.unlocks" :key="u.name" class="levelup__unlock">
+                <img v-if="u.img" :src="u.img" alt="" />
+                <v-icon v-else size="16">{{ u.mdi ?? 'mdi-lock-open-variant' }}</v-icon>
+                {{ u.name }}
+              </span>
+            </div>
+          </div>
+        </transition>
 
         <!-- Meldungen -->
         <div class="hud-toasts">
@@ -535,8 +610,8 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
             <h2>Willkommen auf deinem Hof!</h2>
             <p>
               Ein kleines Farmhaus, ein Teich, ein paar vorbereitete Beete – und jede Menge Unkraut.
-              Baue Gemüse an, verkaufe deine Ernte am Marktstand und mach den Hof Stück für Stück zu
-              deinem Zuhause.
+              Baue Gemüse an, erfülle die Wünsche der Dorfbewohner am Marktstand und mach den Hof
+              Stück für Stück zu deinem Zuhause. Jedes Farm-Level schaltet Neues frei.
             </p>
             <ul>
               <li><kbd>WASD</kbd> laufen · <kbd>Shift</kbd> rennen · <kbd>Mausrad</kbd> zoomen</li>
@@ -545,7 +620,7 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
                 <kbd>E</kbd> interagieren
               </li>
             </ul>
-            <p class="welcome__cycle">Hacken → Säen → Gießen → Schlafen → Ernten</p>
+            <p class="welcome__cycle">Hacken → Säen → Gießen → Schlafen → Ernten → Liefern</p>
             <button type="button" class="f-btn f-btn--primary" @click="welcome = false">
               Los geht's
             </button>
@@ -705,6 +780,142 @@ const itemIcon = (id) => store.iconOf(ITEMS[id]?.icon)
   font-weight: 800;
   font-size: 13px;
   color: #7a6aa8;
+}
+.hud-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.hud-level b {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #67482d;
+  background: radial-gradient(circle at 35% 30%, #ffe8a3, #e5ac45 70%);
+  box-shadow: inset -2px -2px #c98a2a;
+  color: #3d2a18;
+  font: 400 10px/1 var(--f-pixel);
+}
+.hud-level__bar {
+  display: block;
+  width: 46px;
+  height: 7px;
+  border: 1px solid #83694f;
+  background: rgb(125 88 52 / 16%);
+  overflow: hidden;
+}
+.hud-level__bar i {
+  display: block;
+  height: 100%;
+  background: #5aa0b2;
+  transition: width 0.4s;
+}
+.hud-menu__dot--go {
+  right: auto;
+  left: -2px;
+  background: #9fd27f;
+  color: #2c3f22;
+}
+.levelup {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  z-index: 40;
+  min-width: 260px;
+  max-width: min(440px, calc(100% - 32px));
+  padding: 14px 20px 16px;
+  overflow: hidden;
+  text-align: center;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+.levelup__rays {
+  position: absolute;
+  inset: -60%;
+  z-index: 0;
+  background: repeating-conic-gradient(rgb(255 218 131 / 35%) 0 10deg, transparent 10deg 20deg);
+  animation: levelup-spin 14s linear infinite;
+  pointer-events: none;
+}
+.levelup > :not(.levelup__rays) {
+  position: relative;
+  z-index: 1;
+}
+.levelup__kicker {
+  font: 400 11px/1.4 var(--f-pixel);
+  color: #7d5834;
+  letter-spacing: 1px;
+}
+.levelup__level {
+  margin: 6px auto 4px;
+  font: 400 40px/1.1 var(--f-pixel);
+  color: #3d2a18;
+  text-shadow: 3px 3px 0 #e5ac45;
+}
+.levelup__bonus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+}
+.levelup__unlocks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.levelup__new {
+  font-weight: 800;
+}
+.levelup__unlock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--f-line);
+  background: #fff3da;
+  font-weight: 700;
+}
+.levelup__unlock img {
+  width: 24px;
+  height: 24px;
+}
+.flevel-enter-active {
+  transition:
+    transform 0.45s cubic-bezier(0.2, 1.6, 0.4, 1),
+    opacity 0.25s;
+}
+.flevel-leave-active {
+  transition:
+    transform 0.3s,
+    opacity 0.3s;
+}
+.flevel-enter-from {
+  opacity: 0;
+  transform: translateX(-50%) scale(0.6);
+}
+.flevel-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-20px);
+}
+@keyframes levelup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .levelup__rays {
+    animation: none;
+  }
 }
 .hud-menu {
   display: flex;

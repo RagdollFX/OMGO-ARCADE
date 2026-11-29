@@ -20,6 +20,7 @@ import { cloneModel } from './voxels.js'
 import { rat } from './models/world.js'
 import { computeStats, unlockedItems } from './items.js'
 import { createItemSystem } from './itemsys.js'
+import { createRunLog, enemySource } from './telemetry.js'
 
 const MAX_CORPSES = 26
 const CRATE_TYPES = new Set(['health', 'shells', 'nails', 'nailgun'])
@@ -27,7 +28,7 @@ const TORCH_LIGHTS = 6
 const SHADOW_LIGHTS = 2
 const LIMB_LABEL = { head: 'KOPF', armUL: 'ARM', armUR: 'ARM', armLL: 'UNTERARM', armLR: 'UNTERARM', legUL: 'BEIN', legUR: 'BEIN', legLL: 'UNTERSCHENKEL', legLR: 'UNTERSCHENKEL', chest: 'OBERKÖRPER', pelvis: 'BECKEN' }
 
-export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, getLoadout = () => DEFAULT_MELEE, getUnlocked = () => unlockedItems({}), best = { score: 0, floor: 0 } } = {}) {
+export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, onRunLog, getClientId = () => 'anon', getLoadout = () => DEFAULT_MELEE, getUnlocked = () => unlockedItems({}), best = { score: 0, floor: 0 } } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -159,6 +160,36 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
   let WEAPONS = weaponSet(meleeId)
   const weapon = { cur: 0, owned: new Set([meleeId, 'shotgun']), ammo: { ...START_AMMO }, nextFire: 0, blood: 0 }
   let run = null
+  // Spielanalyse (telemetry.js): ein Protokoll je Run, abgeschlossen beim Tod oder Abbruch
+  let runLog = null
+  let runStarted = false
+  let lastHitSource = null
+  function finishRunLog(reason) {
+    if (!runLog || !runStarted) return
+    const inv = items.inventory
+    const data = runLog.finish({
+      reason,
+      floor: run.floor,
+      score: run.score,
+      time: run.time,
+      cause: reason === 'death' ? lastHitSource : null,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      items: [...(inv?.passives ?? []), ...(inv?.active ? [inv.active.id] : []), ...(inv?.talisman ? [inv.talisman] : [])],
+      sets: items.hud()?.sets.map((s) => s.name) ?? [],
+      kills: run.kills,
+      severs: run.severs,
+      decaps: run.decaps,
+      explodes: run.explodes,
+    })
+    runLog = null
+    runStarted = false
+    try {
+      onRunLog?.(data)
+    } catch {
+      // Analyse ist Beiwerk
+    }
+  }
   let stride = 0
   let gait = 0
   let travelSpeed = 0
@@ -204,7 +235,11 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     viewmodel.setWeapon('melee')
     result = null
     feed.length = 0
-    items.newRun({ unlocked: getUnlocked(), kind: MELEE[meleeId].kind, seed })
+    const unlocked = getUnlocked()
+    items.newRun({ unlocked, kind: MELEE[meleeId].kind, seed })
+    runLog = createRunLog({ client: getClientId(), seed, weapon: meleeId, unlocked: unlocked.size })
+    runStarted = false
+    lastHitSource = null
   }
 
   const say = (text, duration = 2.2) => (message = { text, until: time + duration })
@@ -307,6 +342,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     crates = dungeon.pickups.filter((p) => CRATE_TYPES.has(p.type)).map((p) => makeCrate(p.type, (p.x + 0.5) * TILE, (p.y + 0.5) * TILE))
     for (const s of dungeon.enemies) spawnEnemy(s)
     items.setupFloor()
+    runLog?.floorStart(n, { hp: player.hp, maxHp: player.maxHp, rooms: dungeon.special.map((r) => r.role) })
     run.killedFloor = 0
     run.totalFloor = enemies.length
     flow = new Int16Array(dungeon.w * dungeon.h)
@@ -452,6 +488,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     const globsN = w?.melee ? 2 : Math.random() < 0.3 ? 1 : 0
     for (let i = 0; i < globsN + (e.def.boss ? 8 : 0); i++) spawnGlob(e.x, 1, e.z)
     items.onKill(e, w)
+    runLog?.kill(enemySource(e), w?.id ?? 'effekt')
     if (Math.random() < AMMO_DROP_CHANCE + items.ammoDropBonus) crates.push(makeCrate(weapon.owned.has('nailgun') && Math.random() < 0.5 ? 'nails' : 'shells', e.x, e.z))
     checkExit()
     const corpses = enemies.filter((c) => !c.alive && !c.removed)
@@ -473,6 +510,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       run.killedFloor++
       run.score += SCORE.kill
       items.onKill(e, null)
+      runLog?.kill(enemySource(e), 'zerfetzt')
       checkExit()
     }
     if (e.ragdoll) e.ragdoll = physics.wake(e.ragdoll)
@@ -645,6 +683,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
   const COMBO = ['fore', 'back', 'over']
   const melee = { phase: 'idle', t: 0, dur: 1, attack: 'fore', combo: -1, comboT: 0, held: false, heldT: 0, queued: false, charge: 0, power: false, serial: 0, lastP: 0, hits: new Set(), hitCount: 0, connected: false, clothCut: false }
   const camFx = { roll: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, fov: { x: 0, v: 0 } }
+  // Schrittstöße auf eigenen, kritisch gedämpften Federn: sie schwingen nicht nach und können sich (anders als camFx,
+  // das für Treffer bewusst nachfedert) nicht mit dem Links-rechts-Takt der Schritte aufschaukeln
+  const stepFx = { roll: { x: 0, v: 0 }, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 } }
   let hitstop = 0
   let slowmo = 0
   const shutter = { x: 0, y: 0 }
@@ -659,6 +700,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     melee.serial++
     hitstop = slowmo = impactFx = 0
     for (const s of Object.values(camFx)) s.x = s.v = 0
+    for (const s of Object.values(stepFx)) s.x = s.v = 0
     for (const s of Object.values(torso)) s.x = s.v = 0
     torsoKick = null
   }
@@ -985,6 +1027,17 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       s.v += (-k * s.x - 2 * Math.sqrt(k) * 0.55 * s.v) * rawDt
       s.x += s.v * rawDt
     }
+    {
+      // analytisch (exakt auch bei niedriger Bildrate), kritisch gedämpft, ω = 11 rad/s
+      const w = 11
+      const e = Math.exp(-w * rawDt)
+      for (const s of Object.values(stepFx)) {
+        const x = s.x
+        const v = s.v
+        s.x = (x + (v + w * x) * rawDt) * e
+        s.v = (v - w * (v + w * x) * rawDt) * e
+      }
+    }
     impactFx = Math.max(0, impactFx - rawDt * 4.5)
     bodycam.jolt = Math.max(0, bodycam.jolt - rawDt * 2.6)
     // Rumpf folgt dem Ziel (Feder), die Kamera sitzt am Rumpf
@@ -1110,12 +1163,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     jolt: (k) => jolt(k),
     setSlowmo: (k) => (slowmo = Math.max(slowmo, k)),
     recompute: () => applyStats(),
+    track: (type, data) => runLog?.event(type, data),
     onDiscover: (id) => onDiscover?.(id),
   })
 
   // ---------- Spieler ----------
-  function hurtPlayer(dmg, fromX, fromZ, attacker = null) {
+  function hurtPlayer(dmg, fromX, fromZ, attacker = null, source = null) {
     if (mode !== 'play') return
+    lastHitSource = source ?? (attacker ? enemySource(attacker) : 'unbekannt')
+    runLog?.damage(lastHitSource, dmg)
     // Panzer fängt zuerst ab
     if (player.armor > 0) {
       const a = Math.min(player.armor, dmg)
@@ -1140,6 +1196,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     deathT = 0
     firing = false
     audio.death()
+    finishRunLog('death')
     result = onGameOver?.({ floor: run.floor, score: run.score, kills: run.kills, severs: run.severs, decaps: run.decaps, explodes: run.explodes, time: Math.round(run.time), ...items.runStats, items: items.inventory?.passives.length ?? 0 }) ?? null
     if (result?.best != null) best = { score: result.best, floor: result.bestFloor ?? best.floor }
     emitHud(true)
@@ -1448,7 +1505,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       const pos = p.mesh.position
       let done = p.life <= 0
       if (Math.hypot(pos.x - player.x, pos.z - player.z) < 0.5 && pos.y > 0.2 && pos.y < 2 - slideBlend * 0.75) {
-        hurtPlayer(p.from.def.damage * (p.from.dmgMul ?? 1), pos.x, pos.z)
+        hurtPlayer(p.from.def.damage * (p.from.dmgMul ?? 1), pos.x, pos.z, null, enemySource(p.from, 'spit'))
         done = true
       } else if (pos.y <= 0.05 || pos.y >= WALL_H || isWall(dungeon, Math.floor(pos.x / TILE), Math.floor(pos.z / TILE))) done = true
       if (done) {
@@ -1656,8 +1713,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       updatePickups(dt)
       updateMelee(dt)
       items.update(dt, rawDt)
+      runLog?.tick(dt)
       if (mode === 'play' && world?.exit.open && Math.hypot(world.exit.x - player.x, world.exit.z - player.z) < 1.0) {
         items.onFloorLeave()
+        runLog?.floorEnd({ hp: player.hp, maxHp: player.maxHp, exit: true })
         mode = 'fade'
         fadeT = 0
         fadeLoaded = false
@@ -1717,42 +1776,43 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     const ease = 1 - Math.exp(-motionDt * 12)
     slideBlend += ((slideTime > 0 ? 1 : 0) - slideBlend) * ease
     const running = sprinting && speed > 1 && slideTime <= 0 && time >= weapon.nextFire && !viewmodel.switching && reloadRemaining <= 0
-    sprintBlend = THREE.MathUtils.damp(sprintBlend, running ? 1 : 0, running ? 10 : 13, motionDt)
+    // weich in den Sprint hinein (kein Ruck beim Anlaufen), zügig wieder heraus
+    sprintBlend = THREE.MathUtils.damp(sprintBlend, running ? 1 : 0, running ? 3.5 : 9, motionDt)
     const turnRate = lookDX / Math.max(dt, 0.001)
     const lean = THREE.MathUtils.clamp(-lateralSpeed * 0.004 - turnRate * 0.000012, -0.065, 0.065)
     turnLean += (lean - turnLean) * ease
     const stepping = speed > 0.25 && slideTime <= 0 && player.dashT <= 0
     if (stepping) stride = (stride + speed * motionDt * Math.PI / 2.1) % (2 * Math.PI)
     const weight = stepping ? Math.min(1, speed / PLAYER.speed) * (0.32 + 0.68 * sprintBlend) : 0
-    gait = THREE.MathUtils.damp(gait, weight, 9, motionDt)
+    gait = THREE.MathUtils.damp(gait, weight, 5, motionDt)
     const step = Math.sin(stride)
     updateTorso(rawDt)
     const tw = torso
-    // Schrittstöße (Bodycam): jeder Fußaufsatz ruckt Blick und Neigung, abwechselnd links/rechts
+    // Schrittstöße (Bodycam): jeder Fußaufsatz ruckt Blick und Neigung leicht, abwechselnd links/rechts. Beim Rennen
+    // kaum härter als beim Gehen – der Lauf soll sich schnell anfühlen, nicht das Bild durchschütteln.
     const stepIdx = Math.floor(stride / Math.PI)
     if (stepping && stepIdx !== bodycam.step) {
-      // jeder Schritt anders hart, mit zufälliger Seitenkomponente
-      const hard = (0.3 + 0.45 * sprintBlend) * (0.8 + Math.random() * 0.4)
-      camFx.pitch.v += (0.7 + Math.random() * 0.35) * hard
-      camFx.roll.v += bodycam.side * (1.2 + Math.random() * 0.8) * hard + (Math.random() - 0.5) * 0.8 * hard
-      camFx.yaw.v += (bodycam.side * 0.5 + (Math.random() - 0.5) * 0.8) * hard
+      const hard = (0.3 + 0.12 * sprintBlend) * (0.9 + Math.random() * 0.2) * Math.min(1, gait * 1.6)
+      stepFx.pitch.v += 0.9 * hard
+      stepFx.roll.v += bodycam.side * 1.1 * hard
+      stepFx.yaw.v += bodycam.side * 0.35 * hard
       bodycam.side *= -1
     }
     bodycam.step = stepIdx
-    // Handkamera-Wackeln: ruhig im Stand, unruhig beim Gehen, kräftig beim Rennen; Jolt = schnelles Zittern
+    // Handkamera-Wackeln: ruhig im Stand, etwas unruhiger beim Gehen und Rennen; Jolt = schnelles Zittern
     const tt = time
-    const hand = mode === 'play' || mode === 'paused' ? 0.004 + 0.012 * gait + 0.026 * sprintBlend + 0.018 * slideBlend : 0.003
-    const rate = 1.8 + 1.4 * sprintBlend + 0.8 * gait // beim Rennen etwas unruhiger, aber weich
+    const hand = mode === 'play' || mode === 'paused' ? 0.004 + 0.006 * gait + 0.007 * sprintBlend + 0.018 * slideBlend : 0.003
+    const rate = 1.6 + 0.5 * sprintBlend + 0.4 * gait // langsames, weiches Schwanken statt Zittern
     const fast = bodycam.jolt * 0.04
     const bcPitch = fbm(tt * rate, 11) * hand + vnoise(tt * 27 + 5) * fast + bodycam.lagPitch.x
     const bcYaw = fbm(tt * rate * 0.8, 37) * hand * 0.9 + vnoise(tt * 23 + 61) * fast * 0.8 + bodycam.lagYaw.x
     const bcRoll = fbm(tt * rate * 0.7, 83) * hand * 1.5 + vnoise(tt * 19 + 97) * fast * 1.3 - bodycam.lagYaw.x * 0.5
     // Brustkamera: tiefer als die Augen und etwas vor dem Körper; Schritte schaukeln den Rumpf (Gewicht von Bein
     // zu Bein, Schultern drehen gegen das Becken)
-    let eye = PLAYER.eye - CHEST_DROP - slideBlend * 0.72 + gait * (0.026 * Math.cos(2 * stride) - 0.005 * Math.cos(4 * stride)) - tw.drop.x
-    let roll = turnLean + gait * 0.032 * Math.sin(stride - 0.18) + slideBlend * 0.035 + tw.roll.x + camFx.roll.x * 0.2 + bcRoll
-    const side = step * gait * 0.034 + tw.side.x
-    const pitchBob = Math.sin(2 * stride - 0.45) * gait * 0.014
+    let eye = PLAYER.eye - CHEST_DROP - slideBlend * 0.72 + gait * (0.018 * Math.cos(2 * stride) - 0.003 * Math.cos(4 * stride)) - tw.drop.x
+    let roll = turnLean + gait * 0.016 * Math.sin(stride - 0.18) + slideBlend * 0.035 + tw.roll.x + camFx.roll.x * 0.2 + stepFx.roll.x * 0.3 + bcRoll
+    const side = step * gait * 0.02 + tw.side.x
+    const pitchBob = Math.sin(2 * stride - 0.45) * gait * 0.008 + stepFx.pitch.x * 0.3
     // Ausfallschritt nur, soweit vor der Brust Platz ist
     const room = castRay(dungeon, player.x, player.z, -Math.sin(player.yaw), -Math.cos(player.yaw), 1.2) - 0.32 - CHEST_FWD
     const lunge = Math.min(tw.fwd.x, Math.max(0, room)) + CHEST_FWD
@@ -1764,7 +1824,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
     const fx = -Math.sin(player.yaw)
     const fz = -Math.cos(player.yaw)
     camera.position.set(player.x + Math.cos(player.yaw) * side + fx * lunge + Math.sin(impactTime * 38) * shake * 0.036, eye + Math.sin(impactTime * 51) * shake * 0.044, player.z - Math.sin(player.yaw) * side + fz * lunge)
-    camera.rotation.set(player.pitch + kick + pitchBob + tw.pitch.x + camFx.pitch.x * 0.2 + bcPitch + shake * 0.035 * Math.cos(impactTime * 47), player.yaw + gait * 0.011 * Math.cos(stride) + tw.yaw.x + camFx.yaw.x * 0.16 + bcYaw, roll)
+    camera.rotation.set(player.pitch + kick + pitchBob + tw.pitch.x + camFx.pitch.x * 0.2 + bcPitch + shake * 0.035 * Math.cos(impactTime * 47), player.yaw + gait * 0.006 * Math.cos(stride) + tw.yaw.x + camFx.yaw.x * 0.16 + stepFx.yaw.x * 0.25 + bcYaw, roll)
     if (debugCam) {
       camera.position.copy(debugCam.pos())
       camera.lookAt(debugCam.target())
@@ -1902,6 +1962,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       audio.unlock()
       if (mode === 'title') {
         mode = 'play'
+        runStarted = true
         say('EBENE 1 – SCHLACHTE DICH DURCH', 2.5)
       } else if (mode === 'paused') mode = 'play'
       emitHud(true)
@@ -1913,6 +1974,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       newRun()
       loadFloor(1)
       mode = 'play'
+      runStarted = true
       emitHud(true)
     },
     pause() {
@@ -2009,6 +2071,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
         run.floor = n
         loadFloor(n)
         mode = 'play'
+        runStarted = true
       },
       get stats() {
         return stats
@@ -2023,6 +2086,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, g
       viewmodel,
     },
     destroy() {
+      // Spiel verlassen mitten im Run: als Abbruch protokollieren
+      if (mode === 'play' || mode === 'paused' || mode === 'fade') finishRunLog('quit')
       destroyed = true
       cancelAnimationFrame(raf)
       ro.disconnect()
