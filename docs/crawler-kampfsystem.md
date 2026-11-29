@@ -1,6 +1,28 @@
 # OMGO CRAWLER – Kampfsystem im Souls-Stil (Plan)
 
-Stand: 29.11.2026 · Status: **Plan, noch nicht umgesetzt**
+Stand: 29.11.2026 · Status: **umgesetzt**
+
+| Datei | Inhalt |
+| --- | --- |
+| [combat.js](../src/components/arcade/games/omgo-crawler/combat.js) | alle Kampfwerte (`COMBAT`, `POSTURE`), Angriffskatalog (`ATTACKS`), Muster (`PATTERNS`, `nextAttack`), `resolveHit`, Ausdauer, Haltung – Node-testbar |
+| [engine.js](../src/components/arcade/games/omgo-crawler/engine.js) | Ausweichen, Block/Parade, Blutphiole, Gegner-KI mit Angriffsablauf, Haltung, Todesstoß, Funken, Spielanalyse |
+| [enemies.js](../src/components/arcade/games/omgo-crawler/enemies.js) | Posen je Angriffsart (seitlich, links, Überkopf, Stampfer, Sprung/Ansturm, Wurf, Spucken, Wutschrei) |
+| [bodyrig.js](../src/components/arcade/games/omgo-crawler/bodyrig.js) | unsichtbarer Körper des Spielers: Kopfbewegung beim Gehen/Rennen (Abschnitt 6) |
+| [tests/crawler/combat.test.mjs](../tests/crawler/combat.test.mjs), [bodyrig.test.mjs](../tests/crawler/bodyrig.test.mjs) | Fenster, Muster, Haltung, Ausdauer, Kopfbewegung |
+
+**Abweichungen vom Plan:**
+
+- Brutalo: Hyper-Armor während des ganzen Angriffs (nicht nur beim Ausholen).
+- Parade gegen den Schlächter unterbricht ihn nicht, sie kostet ihn nur Haltung (Boss hält stand).
+- Spucke zielt auf die Stelle, an der der Spieler beim Abfeuern war (kein Vorhalten) – seitlich ausweichen hilft.
+- Ansturm gegen eine Wand: Der Brutalo prallt ab und taumelt 1,6 s (zusätzliches Bestrafungsfenster).
+- Mindestens 3 Gegner je Ebene, damit keine Ebene leer ist.
+- Animationen: Die Angriffsarten sind Posen auf dem vorhandenen Gegner-Rig, keine eigenen Keyframe-Animationen.
+- Die Spielanalyse zählt je Gegnerangriff pariert/geblockt/Deckung gebrochen/ausgewichen/getroffen
+  (`npm run crawler:report`, Abschnitt „Kampf“).
+
+**Noch offen:** Schrittgeräusche, sichtbarer Spielerkörper (Beine beim Blick nach unten), Feinabstimmung der Werte
+mit echten Runs.
 
 **Entschieden:**
 
@@ -233,3 +255,13 @@ Ziel-Leiste.
 - [Game Developer: Anatomy of an Enemy Attack in Dark Souls 3](https://www.gamedeveloper.com/game-platforms/anatomy-of-an-enemy-attack-in-dark-souls-3)
 - [Wayline: The Art of the Fakeout](https://www.wayline.io/blog/the-art-of-the-fakeout-combat-design)
 - [Lies of P: Bosse, Phasen, Muster](https://finalboss.io/lies-of-p-how-to-beat-bosses-phases)
+
+## 6. Bewegung und Kamera (nachträglich)
+
+- **Tempo:** Laufen 4,6 m/s (vorher 7,4), Sprint ×1,4 ≈ 6,4 m/s (vorher 11,5), Slide 8,5 m/s.
+- **Kamera im Kopf statt an der Brust:** Ein unsichtbarer Körper ([bodyrig.js](../src/components/arcade/games/omgo-crawler/bodyrig.js))
+  simuliert Schritte (Kadenz aus dem Tempo), Becken (Auf und Ab, seitliches Schwanken), Federung beim Fußaufsatz,
+  Rumpfneigung beim Beschleunigen/Bremsen und in Kurven sowie einen trägen Kopf, der der Körperbewegung leicht
+  nachschwingt. Gemessen: Gehen ~4 cm Auf und Ab, Rennen ~6 cm, seitlich 1–2 cm.
+- Die alten Schrittstöße und das Handkamera-Rauschen beim Laufen sind entfernt, übrig bleibt leichtes Atmen. Das
+  Nachziehen der Kopfdrehung ist weicher (Federn 11/12 statt 17/20 rad/s).

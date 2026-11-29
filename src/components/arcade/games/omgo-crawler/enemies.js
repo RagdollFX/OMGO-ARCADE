@@ -520,14 +520,26 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
     p.pivot.rotation.set(x + (fl(n)?.x.x ?? 0), y, z + (fl(n)?.z.x ?? 0))
   }
 
-  // Angriffskurve: Ausholen (0–0.45), Schlag (0.45–0.62), Erholung
+  // Angriff: Pose aus dem Kampfsystem (combat.js attackPose: wind = Ausholen, strike = Schlag, style = Art)
+  //   side/left  seitlicher Hieb mit dem rechten/linken Arm · over  beidhändig über Kopf · stomp  Stampfer
+  //   lunge  Sprung/Ansturm (vorgebeugt, Arme voraus) · throw  Wurf · spit  Spucken · roar  Wutschrei
   let wind = 0
   let strike = 0
-  if (e.attackT >= 0) {
+  let style = 'side'
+  if (e.atkPose) {
+    wind = e.atkPose.wind
+    strike = e.atkPose.strike
+    style = e.atkPose.style ?? 'side'
+  } else if (e.attackT >= 0) {
     const t = e.attackT
     wind = t < 0.45 ? smooth(t / 0.45) : t < 0.62 ? 1 - smooth((t - 0.45) / 0.17) : 0
     strike = t < 0.45 ? 0 : t < 0.62 ? smooth((t - 0.45) / 0.17) : 1 - smooth((t - 0.62) / 0.38)
   }
+  const both = style === 'over' || style === 'stomp' || style === 'roar' || style === 'lunge'
+  // Rumpf je Art: über Kopf weit zurück und kräftig nach vorn, Sprung geduckt nach vorn, Schrei aufgerichtet
+  const chestWind = style === 'over' || style === 'stomp' ? -0.6 : style === 'lunge' ? 0.45 : style === 'roar' ? -0.5 : -0.35
+  const chestStrike = style === 'over' ? 0.85 : style === 'stomp' ? 0.6 : style === 'lunge' ? 0.3 : style === 'roar' ? 0 : 0.5
+  const twist = both ? 0 : style === 'left' ? -1 : 1
 
   // Idle: Umsehen, Zucken
   const idle = e.idle
@@ -567,6 +579,9 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
       const maxY = Math.sqrt(Math.max(0, reach * reach - horiz * horiz)) + 4 * S + 3 * S + f.pos.y
       y = Math.min(y, maxY)
     }
+    // Stampfer und Sprung: der ganze Körper sackt beim Aufprall bzw. duckt sich zum Absprung
+    if (style === 'stomp') y -= strike * 0.12 * s
+    else if (style === 'lunge') y -= wind * 0.08 * s
     P.pelvis.pivot.position.y += (y - P.pelvis.pivot.position.y) * Math.min(1, dt * 14)
     // über den Standfuß verlagern, mit dem vorderen Bein mitdrehen, Hüfte senkt sich zum Schwungbein
     const shift = (swingL - swingR) * -0.03 * s * (0.6 + amp + g.lurch * 0.4)
@@ -585,7 +600,7 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
     // Brust: Vorlage nach Tempo und Typ, Gegendrehung zum Becken, Atmen, Angriff
     const breath = Math.sin(e.breathe * (amp > 0.3 ? 3.2 : 1.6)) * (amp > 0.3 ? 0.03 : 0.022)
     const lean = 0.06 + amp * 0.2 + g.hunch + (def.pose === 'reach' ? 0.1 : 0)
-    set('chest', lean - wind * 0.35 + strike * 0.5 + breath, -pelvisYaw * 1.25 + wind * 0.4 - strike * 0.5, -(swingR - swingL) * 0.04 - lurch * 0.8)
+    set('chest', lean + wind * chestWind + strike * chestStrike + breath, -pelvisYaw * 1.25 + (wind * 0.4 - strike * 0.5) * twist, -(swingR - swingL) * 0.04 - lurch * 0.8)
     // Arme: pendeln gegengleich zum Bein der anderen Seite, Ellbogen federt nach
     for (const [side, u, l, sgn] of [
       ['L', 'armUL', 'armLL', 1],
@@ -603,12 +618,22 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
       const ux = follow(e.arm[side], target, 55, 9, dt)
       let lx = follow(e.arm['e' + side], elbow, 70, 8, dt)
       let fx = ux
-      if (e.attackT >= 0 && !def.ranged) {
-        const main = sgn < 0 || def.pose === 'reach'
-        if (main) {
-          fx = ux * (1 - wind) + -2.8 * wind + strike * -0.5 + (1 - wind) * strike * 1.6
+      if ((wind > 0 || strike > 0) && style !== 'spit') {
+        const main = both || (style === 'left' ? sgn > 0 : sgn < 0 || def.pose === 'reach')
+        if (main && style === 'roar') {
+          // Arme weit ausbreiten
+          fx = ux * (1 - wind) - 1.3 * wind
+          uz += wind * 1.1 * sgn
+        } else if (main && style === 'lunge') {
+          // Arme voraus, Krallen greifen
+          const k = Math.max(wind, strike)
+          fx = ux * (1 - k) - 1.55 * k
+          lx = lx * (1 - k) - 0.25 * k
+        } else if (main) {
+          const up = style === 'over' || style === 'stomp' ? -3.1 : -2.8
+          fx = ux * (1 - wind) + up * wind + strike * -0.5 + (1 - wind) * strike * 1.6
           lx = lx * (1 - wind) - 0.9 * wind - strike * 0.1
-          uz += wind * 0.3 * sgn
+          uz += wind * (both ? 0.15 : 0.3) * sgn
         }
       }
       set(u, fx, 0, uz)
@@ -645,7 +670,7 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
   const yawT = sees ? Math.max(-0.9, Math.min(0.9, toPlayer.yaw)) : idle.look
   e.lookYaw += (yawT - e.lookYaw) * Math.min(1, dt * (sees ? 6 : 2))
   e.lookPitch += (Math.max(-0.5, Math.min(0.6, sees ? toPlayer.pitch : 0)) - e.lookPitch) * Math.min(1, dt * 5)
-  const spitLunge = def.ranged && e.attackT >= 0 ? -wind * 0.5 + strike * 0.7 : 0
+  const spitLunge = style === 'spit' || (def.ranged && !e.atkPose && e.attackT >= 0) ? -wind * 0.5 + strike * 0.7 : style === 'roar' ? -wind * 0.6 : 0
   const stab = -(P.pelvis.pivot.rotation.y + (P.chest.pivot?.rotation.y ?? 0)) * 0.6
   const headBob = Math.sin(e.breathe * 0.7) * 0.05
   set('head', e.lookPitch + spitLunge - g.hunch * 0.6 - (e.crawl > 0.5 ? 1.1 : 0), e.lookYaw + stab, headBob)

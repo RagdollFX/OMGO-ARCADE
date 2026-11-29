@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { analyzeRuns, formatReport, sanitizeRun } from '../src/components/arcade/games/omgo-crawler/telemetry.js'
 import { ITEMS } from '../src/components/arcade/games/omgo-crawler/items.js'
 import { ENEMIES, MELEE } from '../src/components/arcade/games/omgo-crawler/config.js'
+import { ATTACKS } from '../src/components/arcade/games/omgo-crawler/combat.js'
 
 const args = process.argv.slice(2)
 const opt = (name) => {
@@ -45,6 +46,7 @@ const runs = typeof file === 'string' ? fromFile(file) : fromDb(dbPath, opt('day
 const names = {
   items: { ...Object.fromEntries(Object.values(ITEMS).map((i) => [i.id, i.name])), ...Object.fromEntries(Object.values(MELEE).map((m) => [m.id, m.name])) },
   enemies: { ...Object.fromEntries(Object.entries(ENEMIES).map(([k, e]) => [k, e.name])), dornen: 'Dornenpforte', explosion: 'eigene Explosion', unbekannt: 'unbekannt' },
+  attacks: Object.fromEntries(Object.entries(ATTACKS).flatMap(([type, list]) => Object.values(list).map((a) => [`${type}.${a.id}`, a.name]))),
   actives: new Set(Object.values(ITEMS).filter((i) => i.type === 'active').map((i) => i.id)),
 }
 const report = analyzeRuns(runs, names)

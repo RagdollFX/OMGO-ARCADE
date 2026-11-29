@@ -36,9 +36,12 @@ function newFloor(n, info = {}) {
     pact: null, // { kind: 'altar' | 'shrine', taken: [ids] }
     sets: [],
     revive: 0,
+    def: {}, // Angriff (typ.angriff) → { p: pariert, b: geblockt, g: Deckung gebrochen, d: ausgewichen, h: getroffen }
+    breaks: 0, // gebrochene Haltung (Gegner)
     exit: false,
   }
 }
+const DEF_KEY = { parry: 'p', block: 'b', guardbreak: 'g', dodge: 'd', hit: 'h' }
 
 /**
  * Protokoll eines Runs.
@@ -111,6 +114,16 @@ export function createRunLog(meta = {}) {
           break
         case 'revive':
           f.revive++
+          break
+        case 'defense': {
+          const k = DEF_KEY[d.result]
+          if (!k || !d.atk) break
+          const r = (f.def[d.atk] ??= { p: 0, b: 0, g: 0, d: 0, h: 0 })
+          r[k]++
+          break
+        }
+        case 'posture':
+          f.breaks++
           break
         case 'pactOffer':
           f.pact = { kind: d.kind, taken: [] }
@@ -199,6 +212,13 @@ export function sanitizeRun(raw) {
     pact: f?.pact && typeof f.pact === 'object' ? { kind: f.pact.kind === 'shrine' ? 'shrine' : 'altar', taken: (Array.isArray(f.pact.taken) ? f.pact.taken : []).slice(0, 5).map((x) => str(x)).filter((x) => KEY_RE.test(x)) } : null,
     sets: (Array.isArray(f?.sets) ? f.sets : []).slice(0, 6).map((x) => str(x, 20)),
     revive: num(f?.revive, 10),
+    def: Object.fromEntries(
+      Object.entries(f?.def ?? {})
+        .filter(([k]) => KEY_RE.test(k))
+        .slice(0, 40)
+        .map(([k, r]) => [k, { p: num(r?.p, 1e4), b: num(r?.b, 1e4), g: num(r?.g, 1e4), d: num(r?.d, 1e4), h: num(r?.h, 1e4) }]),
+    ),
+    breaks: num(f?.breaks, 1e4),
     exit: !!f?.exit,
   }))
   const e = raw.end
@@ -358,6 +378,22 @@ export function analyzeRuns(runs, names = {}) {
     for (const f of r.floors) for (const it of f.items) if (names.actives?.has(it.id) && !used.has(it.id)) inc(out.activeHeldUnused, it.id)
   }
 
+  // Kampf: wie oft trifft jeder Gegnerangriff, wie oft wird er pariert/geblockt/ausgewichen
+  out.attacks = {}
+  for (const r of runs)
+    for (const f of r.floors)
+      for (const [k, v] of Object.entries(f.def ?? {})) {
+        const a = (out.attacks[k] ??= { p: 0, b: 0, g: 0, d: 0, h: 0 })
+        for (const x of ['p', 'b', 'g', 'd', 'h']) a[x] += v[x] ?? 0
+      }
+  for (const a of Object.values(out.attacks)) {
+    a.n = a.p + a.b + a.g + a.d + a.h
+    a.hitRate = round(pct(a.h + a.g, a.n), 2)
+    a.parryRate = round(pct(a.p, a.n), 2)
+  }
+  const totals = Object.values(out.attacks).reduce((s, a) => ({ p: s.p + a.p, b: s.b + a.b, g: s.g + a.g, d: s.d + a.d, h: s.h + a.h, n: s.n + a.n }), { p: 0, b: 0, g: 0, d: 0, h: 0, n: 0 })
+  out.defense = { ...totals, parryRate: round(pct(totals.p, totals.n), 2), hitRate: round(pct(totals.h + totals.g, totals.n), 2), breaksPerFloor: round(runs.reduce((s, r) => s + r.floors.reduce((x, f) => x + (f.breaks ?? 0), 0), 0) / Math.max(1, floorVisits), 2) }
+
   out.hints = buildHints(out, names)
   return out
 }
@@ -411,6 +447,16 @@ function buildHints(r, names) {
     const worst = w.reduce((a, b) => (b[1].avgFloor < a[1].avgFloor ? b : a))
     if (best[1].avgFloor - worst[1].avgFloor >= 2) hints.push({ kind: 'waffe', weight: 0.4, text: `Waffen-Balance: ${label(best[0])} kommt im Schnitt bis Ebene ${best[1].avgFloor}, ${label(worst[0])} nur bis ${worst[1].avgFloor}.` })
   }
+  // Kampf: Angriffe, die fast immer treffen oder nie pariert werden
+  const atkLabel = (k) => {
+    const [type, id] = k.split('.')
+    return `${names.attacks?.[k] ?? id} (${names.enemies?.[type] ?? type})`
+  }
+  for (const [k, a] of Object.entries(r.attacks ?? {})) {
+    if (a.n >= 15 && a.hitRate >= 0.6) hints.push({ kind: 'kampf', weight: a.hitRate, text: `${atkLabel(k)} trifft ${Math.round(a.hitRate * 100)} % der Spieler – Ausholen zu kurz oder zu schwer zu lesen?` })
+    if (a.n >= 15 && a.hitRate <= 0.08) hints.push({ kind: 'kampf', weight: 0.2, text: `${atkLabel(k)} trifft fast nie (${Math.round(a.hitRate * 100)} %) – zu leicht?` })
+  }
+  if (r.defense?.n >= 40 && r.defense.parryRate < 0.03) hints.push({ kind: 'kampf', weight: 0.35, text: `Spieler parieren kaum (${Math.round(r.defense.parryRate * 100)} % der Angriffe) – Parade unbekannt oder Fenster zu eng?` })
   // Pakte
   for (const [kind, s] of Object.entries(r.pacts)) if (s.offered >= 6 && pct(s.taken, s.offered) < 0.2) hints.push({ kind: 'pakt', weight: 0.25, text: `${kind === 'altar' ? 'Blutaltar' : 'Reliquienschrein'}: nur ${Math.round(pct(s.taken, s.offered) * 100)} % nehmen etwas – Preise oder Angebot prüfen.` })
   return hints.sort((a, b) => b.weight - a.weight)
@@ -439,6 +485,15 @@ export function formatReport(r, names = {}) {
   L.push('', '## Todesursachen', '', '| Quelle | Tode | Schaden pro Ebene Ø |', '| --- | --- | --- |')
   const sources = new Set([...Object.keys(r.causes), ...Object.keys(r.damage)])
   for (const s of [...sources].sort((a, b) => (r.causes[b] ?? 0) - (r.causes[a] ?? 0) || (r.damage[b] ?? 0) - (r.damage[a] ?? 0))) L.push(`| ${src(s)} | ${r.causes[s] ?? 0} | ${r.damage[s] ?? 0} |`)
+  if (r.attacks && Object.keys(r.attacks).length) {
+    const d = r.defense
+    L.push('', '## Kampf', '', `Abwehr gesamt: ${P(d.parryRate)} pariert, ${P(pct(d.b, d.n))} geblockt, ${P(pct(d.d, d.n))} ausgewichen, ${P(d.hitRate)} getroffen · ${d.breaksPerFloor} gebrochene Haltungen pro Ebene`, '')
+    L.push('| Angriff | gesehen | pariert | geblockt | Deckung gebrochen | ausgewichen | getroffen |', '| --- | --- | --- | --- | --- | --- | --- |')
+    for (const [k, a] of Object.entries(r.attacks).sort((x, y) => y[1].hitRate - x[1].hitRate)) {
+      const [type, id] = k.split('.')
+      L.push(`| ${names.attacks?.[k] ?? id} (${names.enemies?.[type] ?? type}) | ${a.n} | ${P(pct(a.p, a.n))} | ${P(pct(a.b, a.n))} | ${P(pct(a.g, a.n))} | ${P(pct(a.d, a.n))} | ${P(pct(a.h, a.n))} |`)
+    }
+  }
   L.push('', '## Waffen', '', '| Waffe | Runs | Ebene Ø |', '| --- | --- | --- |')
   for (const [k, s] of Object.entries(r.weapons).sort((a, b) => b[1].avgFloor - a[1].avgFloor)) L.push(`| ${label(k)} | ${s.runs} | ${s.avgFloor} |`)
   L.push('', '## Sonderräume', '', '| Raum | vorhanden | betreten | erledigt |', '| --- | --- | --- | --- |')

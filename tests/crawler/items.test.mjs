@@ -69,7 +69,7 @@ test('Werte: addieren, multiplizieren, Grenzen', () => {
   const far = computeStats(axe, BASE, Array(10).fill(ITEMS.langer_stiel))
   assert.equal(far.range, axe.range + STAT_CAPS.rangeAdd)
   const dash = computeStats(axe, BASE, Array(10).fill(ITEMS.schweres_schuhwerk))
-  assert.equal(dash.dashCd, STAT_CAPS.dashCdMin)
+  assert.equal(dash.dodgeCost, STAT_CAPS.dodgeCostMin)
   // Lebensraub stapelt mit der Henkersaxt
   assert.equal(computeStats(MELEE.executioner, BASE, [ITEMS.blutegelglas]).lifesteal, MELEE.executioner.lifesteal + 3)
 })

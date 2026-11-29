@@ -2,6 +2,7 @@
 // Raster: 0 = Wand, 1 = Boden. Zelle (x, y) liegt in der Welt bei x..x+1 und z..z+1 (mal TILE).
 import { TILE, NAILGUN_FLOOR, AMMO_ROOM_CHANCE } from './config.js'
 import { ROOMS } from './items.js'
+import { COMBAT } from './combat.js'
 
 export const WALL = 0
 export const FLOOR = 1
@@ -184,19 +185,27 @@ export function generateDungeon(seed, floor = 1) {
 
   // Gegner: mehr und härtere je Ebene
   const enemies = []
+  // Souls-Kampf: weniger, dafür gefährlichere Gegner (COMBAT.density ≈ 40 % von früher), schwere Gegner häufiger
   const pickType = () => {
     const r = rng()
-    if (floor >= 3 && r < Math.min(0.25, 0.06 + floor * 0.025)) return 'brute'
-    if (floor >= 2 && r < 0.42) return 'spitter'
+    if (floor >= 2 && r < Math.min(0.4, 0.1 + floor * 0.04)) return 'brute'
+    if (floor >= 2 && r < 0.55) return 'spitter'
     return 'ghoul'
   }
   for (const r of rooms) {
     if (r === start) continue
-    const count = Math.max(1, Math.round(((r.w * r.h) / 13) * (0.8 + floor * 0.14) * (0.75 + rng() * 0.5)))
+    const raw = ((r.w * r.h) / 13) * (0.8 + floor * 0.14) * (0.75 + rng() * 0.5) * COMBAT.density
+    // etwa ein Drittel der Räume bleibt leer, große Räume haben höchstens 3 Gegner
+    const count = Math.min(3, rng() < 0.33 ? 0 : Math.max(1, Math.round(raw)))
     for (let i = 0; i < count; i++) {
       const t = freeTile(r)
       if (t) enemies.push({ type: pickType(), ...t })
     }
+  }
+  // mindestens 3 Gegner je Ebene (leere Räume sind gewollt, eine leere Ebene nicht)
+  for (let n = 0; enemies.length < 3 && n < 20 && rooms.length > 1; n++) {
+    const t = freeTile(rooms[1 + Math.floor(rng() * (rooms.length - 1))])
+    if (t) enemies.push({ type: pickType(), ...t })
   }
   if (floor % 5 === 0) {
     const t = freeTile(exitRoom)

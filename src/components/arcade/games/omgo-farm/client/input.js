@@ -53,6 +53,7 @@ export function createInput(canvas, handlers) {
   }
   function onBlur() {
     keys.clear()
+    mouse.down = false
   }
 
   function updateMouse(e) {

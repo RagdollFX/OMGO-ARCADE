@@ -503,7 +503,50 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
   }
 
   // ---------- Ausführen ----------
+  // ---------- Gedrückt halten ----------
+  // Maustaste bzw. Leertaste gedrückt halten wiederholt die Aktion (fällen, abbauen, hacken, gießen,
+  // pflanzen, ernten …), sobald die vorige Animation fertig ist – auch über mehrere Felder hinweg.
+  // Nur in Reichweite (kein Hinlaufen) und nie für Platzieren, Aufheben, Gebäude oder Tiere.
+  const REPEATABLE = new Set([
+    'chop',
+    'mine',
+    'till',
+    'untill',
+    'water',
+    'plant',
+    'plant-tree',
+    'harvest',
+    'clear',
+    'forage',
+  ])
+  let holdStopped = false // nach einem Fehlschlag erst wieder nach dem Loslassen
+  const repeatable = (t, a) =>
+    !!t &&
+    !!a &&
+    t.kind === 'tile' &&
+    !a.viaE &&
+    REPEATABLE.has(a.kind) &&
+    // schon nasse Felder nicht erneut gießen (kostet sonst Wasser)
+    (a.kind !== 'water' || (a.tiles ?? []).some(([i, j]) => !soilAt(getState(), i, j)?.w))
+
+  function holdRepeat() {
+    const mouseHeld = input.mouse.down
+    const spaceHeld = input.keys.has('Space')
+    if (!mouseHeld && !spaceHeld) {
+      holdStopped = false
+      return
+    }
+    if (holdStopped || placing || locked() || player.busy || player.me.walk || sleeping) return
+    if (mouseHeld) {
+      computeHover()
+      if (hover.reach && repeatable(hover.target, hover.action))
+        return run(hover.target, hover.action, true)
+    }
+    if (spaceHeld) useFront(true)
+  }
+
   function click() {
+    holdStopped = false
     audio.resume()
     if (placing) return confirmPlacement()
     computeHover()
@@ -571,6 +614,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
           audio.play('plant')
         }
         handleEvents(res.events)
+        if (!res.ok) holdStopped = true
         if (!res.ok && res.message) {
           onEvent('toast', { text: res.message, kind: 'warn' })
           audio.play('denied')
@@ -717,13 +761,13 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
   }
 
   /** Leertaste: Werkzeug auf das Feld vor dem Farmer */
-  function useFront() {
+  function useFront(held = false) {
     const f = player.front(0.75)
     const t = { kind: 'tile', i: Math.floor(f.x), j: Math.floor(f.z), x: f.x, z: f.z }
     const st = getState()
     const facing = [Math.sin(player.me.yaw), Math.cos(player.me.yaw)]
     const a = resolveAction(st, rt, { item: selectedItem(), i: t.i, j: t.j, facing })
-    if (a.kind !== 'none') run(t, a, true)
+    if (held ? repeatable(t, a) : a.kind !== 'none') run(t, a, true)
   }
 
   // ---------- Events → Effekte ----------
@@ -1170,6 +1214,7 @@ export function createEngine({ canvas, store, onEvent = () => {} }) {
 
     if (!paused) {
       player.update(dt, input, time, locked())
+      holdRepeat()
       animals.update(dt, time, { night: sky.state.night, player: player.me, paused: false })
     }
     world.update(dt, time)

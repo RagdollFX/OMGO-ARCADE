@@ -9,15 +9,17 @@ export const DISCOVERED_KEY = 'omg-crawler-discovered' // Sammlung: schon einmal
 export const TILE = 2.5 // Kantenlänge einer Rasterzelle in m
 export const WALL_H = 6.5 // Raumhöhe in m
 
+// Tempo realistischer und Souls-näher: Gehen/Joggen ~4,6 m/s (vorher 7,4), Sprint ×1,4 ≈ 6,4 m/s (vorher 11,5).
+// Ausweichen/Blocken/Parieren: combat.js
 export const PLAYER = {
   hp: 100,
-  speed: 7.4,
-  accel: 60,
+  speed: 4.6,
+  sprint: 1.4,
+  slideSpeed: 8.5,
+  accel: 45,
   radius: 0.34,
   eye: 1.6,
-  dashSpeed: 21,
-  dashTime: 0.16,
-  dashCooldown: 0.85,
+  dashCooldown: 0.85, // nur noch Basis für Item-Werte (Ausweichen kostet Ausdauer statt Abklingzeit)
 }
 
 // ---------- Nahkampfwaffen ----------

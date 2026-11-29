@@ -34,7 +34,7 @@ for (let floor = 1; floor <= 12; floor++) {
         assert.ok(isWall(d, t.x + t.dx, t.y + t.dy), 'Fackel hängt an einer Wand')
       }
       assert.ok(dist[d.exit.y * d.w + d.exit.x] >= 8, 'Ausgang nicht direkt am Start')
-      assert.ok(d.enemies.length >= 5)
+      assert.ok(d.enemies.length >= 3, 'weniger, aber genug Gegner')
       assert.equal(d.enemies.some((e) => e.type === 'butcher'), floor % 5 === 0)
     }
   })

@@ -216,7 +216,7 @@ steht dort die Bedingung zum Freischalten.
 | Trockenfleisch | 0 | – | aas | Zäh, aber nahrhaft. | +10 Max-HP (Füll-Item) | Start |
 | Sehnenwickel | 2 | S B | – | Locker im Handgelenk. | +15 % Schlagtempo, Kombo-Fenster +0,1 s | Start |
 | Zerkratzter Glückspfennig | 1 | S K | – | Kopf oder Zahl? | +1 Glück (mehr Drops, Zähne, Effekt-Chancen) | Start |
-| Schweres Schuhwerk | 2 | B | wucht | Aus dem Weg. | Dash-Abklingzeit −25 %, der Dash stößt Gegner um | Ebene 3 erreichen |
+| Schweres Schuhwerk | 2 | B | wucht | Aus dem Weg. | Ausweichen kostet 25 % weniger Ausdauer und stößt Gegner um | Ebene 3 erreichen |
 
 ### Passive Items: Effekte
 
@@ -231,10 +231,10 @@ steht dort die Bedingung zum Freischalten.
 | Autobatterie | 3 | S G | – | Der dritte kribbelt. | Der 3. Kombo-Schlag springt als Blitz auf bis zu 3 Gegner über (25 Schaden) | Ebene 7 erreichen |
 | Dornenhemd | 2 | R K | – | Wer anfasst, blutet. | Nahkampf-Angreifer erleiden 20 Schaden | Start |
 | Rasierschuhe | 2 | S | schneide | Rutsch rein. | Ein Slide trifft Beine (30 Schaden, Bein kann abreißen) | Ebene 4 erreichen |
-| Wirbelgurt | 3 | B A | – | Mitten durch. | Dash durch Gegner richtet 35 Schnittschaden an | Schlächter 3× besiegen |
+| Wirbelgurt | 3 | B A | – | Mitten durch. | Ausweichen durch Gegner richtet 35 Schnittschaden an | Schlächter 3× besiegen |
 | Geisterarm | 3 | G | – | Du bist nicht allein. | Jeder 4. Schlag wiederholt sich als Geisterschlag mit 60 % Schaden | 25 Runs |
 | Galle im Magen | 2 | G A | aas | Es kommt hoch. | Nach Schaden spuckst du Säure (wie der Spucker) | 1000 Kills |
-| Fresslust | 1 | S | blut, aas | Mehr davon. | Globs heilen doppelt, Health-Kisten nur halb | Start |
+| Fresslust | 1 | S | blut, aas | Mehr davon. | Globs füllen die Blutphiole doppelt so schnell, Health-Kisten heilen nur halb direkt | Start |
 | Nagelgurt | 1 | K T | – | Es klimpert. | Kills lassen deutlich öfter Nägel/Schrot fallen (+8 %) | Start |
 | Schlachterehre | 3 | B | schneide | Gnadenstoß. | Gegner (kein Boss) unter 20 % HP werden vom nächsten Treffer enthauptet | 300 Enthauptungen |
 | Zersplitterte Schädelplatte | 2 | S | wucht | Klingeln im Kopf. | Kopftreffer mit stumpfen Waffen betäuben 1 s | Ebene 5 erreichen |
@@ -252,14 +252,15 @@ steht dort die Bedingung zum Freischalten.
 
 | Name | Q | Ladung | Tags | Kurztext | Effekt (intern) | Frei |
 | --- | --- | --- | --- | --- | --- | --- |
-| Knochenwürfel | 3 | 6 | – | Noch mal. | Würfelt alle Sockel im Umkreis von 10 m neu | 10 Runs |
-| Fleischwolf | 2 | 4 | aas | Nichts verkommt. | Alle Leichen im Umkreis von 10 m werden zu Blut-Globs | Start |
-| Kreischglocke | 1 | 3 | – | Lauft. | Gegner im Umkreis von 10 m fliehen 4 s (Bosse 1,5 s) | Start |
-| Wutspritze | 2 | 6 | blut | Rot sehen. | 6 s doppeltes Schlagtempo, Treffer setzen Zeitlupe | erste Wandlung |
+| Knochenwürfel | 3 | 4 | – | Noch mal. | Würfelt alle Sockel im Umkreis von 10 m neu | 10 Runs |
+| Fleischwolf | 2 | 3 | aas | Nichts verkommt. | Alle Leichen im Umkreis von 10 m werden zu Blut-Globs | Start |
+| Kreischglocke | 1 | 2 | – | Lauft. | Gegner im Umkreis von 10 m fliehen 4 s (Bosse 1,5 s) | Start |
+| Wutspritze | 2 | 4 | blut | Rot sehen. | 6 s doppeltes Schlagtempo, Treffer setzen Zeitlupe | erste Wandlung |
 | Leichenzünder | 2 | 2 | knall | Die Toten knallen. | Die nächste Leiche im Blick (15 m) explodiert (60 Schaden, 3,5 m) | Start |
-| Enterkette | 2 | 3 | stich | Hab dich. | Zieht dich zum anvisierten Gegner (14 m), der Aufprall betäubt 1,2 s | Ebene 6 erreichen |
+| Enterkette | 2 | 2 | stich | Hab dich. | Zieht dich zum anvisierten Gegner (14 m), der Aufprall betäubt 1,2 s | Ebene 6 erreichen |
 
-Ein aktives Item ohne volle Ladung oder ohne Ziel (keine Leiche, kein Sockel, kein Gegner im Blick) wird nicht
+Seit dem Kampfsystem (docs/crawler-kampfsystem.md) gibt es weniger Gegner: Ladungen wurden gesenkt, und jede
+Parade lädt zusätzlich +1. Ein aktives Item ohne volle Ladung oder ohne Ziel (keine Leiche, kein Sockel, kein Gegner im Blick) wird nicht
 verbraucht.
 
 ### Talismane

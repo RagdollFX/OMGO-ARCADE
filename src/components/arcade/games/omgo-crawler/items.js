@@ -27,7 +27,7 @@ export const ITEMS = {
   trockenfleisch: { name: 'Trockenfleisch', short: 'Zäh, aber nahrhaft.', desc: '+10 Max-Leben, heilt 10.', type: 'passive', quality: 0, pools: {}, tags: ['aas'], pickup: { maxHp: 10, heal: 10 }, icon: { shape: 'box', color: '#7a2a1a' } },
   sehnenwickel: { name: 'Sehnenwickel', short: 'Locker im Handgelenk.', desc: '+15 % Schlagtempo, 0,1 s mehr Zeit für die nächste Kombo.', type: 'passive', quality: 2, pools: { schatz: 1, boss: 1 }, tags: [], mul: { swing: 1.15 }, add: { comboWindow: 0.1 }, icon: { shape: 'torus', color: '#d8b8a0' } },
   gluckspfennig: { name: 'Zerkratzter Glückspfennig', short: 'Kopf oder Zahl?', desc: '+1 Glück: mehr Zähne, Schlüssel und Ampullen von Gegnern.', type: 'passive', quality: 1, pools: { schatz: 1, kraemer: 1 }, tags: [], add: { luck: 1 }, icon: { shape: 'coin', color: '#c8a040' } },
-  schweres_schuhwerk: { name: 'Schweres Schuhwerk', short: 'Aus dem Weg.', desc: 'Dash lädt 25 % schneller. Wen du beim Dash rammst, der wird umgestoßen.', type: 'passive', quality: 2, pools: { boss: 1 }, tags: ['wucht'], mul: { dashCd: 0.75 }, effects: ['dashKnock'], unlock: { stat: 'bestFloor', min: 3 }, icon: { shape: 'box', color: '#2a2a2a' } },
+  schweres_schuhwerk: { name: 'Schweres Schuhwerk', short: 'Aus dem Weg.', desc: 'Ausweichen kostet 25 % weniger Ausdauer. Wen du beim Ausweichen rammst, der wird umgestoßen.', type: 'passive', quality: 2, pools: { boss: 1 }, tags: ['wucht'], mul: { dodgeCost: 0.75 }, effects: ['dashKnock'], unlock: { stat: 'bestFloor', min: 3 }, icon: { shape: 'box', color: '#2a2a2a' } },
 
   // ---------- Passiv: Effekte ----------
   rostige_kerbe: { name: 'Rostige Kerbe', short: 'Die Wunde will nicht zu.', desc: 'Nahkampf-Treffer lassen Gegner bluten: 12 Schaden über 3 s.', type: 'passive', quality: 2, pools: { schatz: 1 }, tags: ['schneide'], effects: ['bleed'], icon: { shape: 'tetra', color: '#8a4a2a' } },
@@ -39,10 +39,10 @@ export const ITEMS = {
   autobatterie: { name: 'Autobatterie', short: 'Der dritte kribbelt.', desc: 'Der 3. Schlag der Kombo springt als Blitz auf bis zu 3 Gegner in der Nähe über (25 Schaden).', type: 'passive', quality: 3, pools: { schatz: 1, geheim: 1 }, tags: [], effects: ['lightning'], unlock: { stat: 'bestFloor', min: 7 }, icon: { shape: 'box', color: '#3a8aff' } },
   dornenhemd: { name: 'Dornenhemd', short: 'Wer anfasst, blutet.', desc: 'Wer dich im Nahkampf trifft, erleidet 20 Schaden.', type: 'passive', quality: 2, pools: { schrein: 1, kraemer: 1 }, tags: [], effects: ['thorns'], icon: { shape: 'spiky', color: '#4a6a2a' } },
   rasierschuhe: { name: 'Rasierschuhe', short: 'Rutsch rein.', desc: 'Beim Sliden schneidest du Gegnern in die Beine (30 Schaden, Beine können abreißen).', type: 'passive', quality: 2, pools: { schatz: 1 }, tags: ['schneide'], effects: ['slideCut'], unlock: { stat: 'bestFloor', min: 4 }, icon: { shape: 'tetra', color: '#c8d0d8' } },
-  wirbelgurt: { name: 'Wirbelgurt', short: 'Mitten durch.', desc: 'Wen du beim Dash durchquerst, erleidet 35 Schnittschaden.', type: 'passive', quality: 3, pools: { boss: 1, blut: 1 }, tags: [], effects: ['dashCut'], unlock: { stat: 'bossKills', min: 3 }, icon: { shape: 'torus', color: '#a01a1a' } },
+  wirbelgurt: { name: 'Wirbelgurt', short: 'Mitten durch.', desc: 'Wen du beim Ausweichen durchquerst, erleidet 35 Schnittschaden.', type: 'passive', quality: 3, pools: { boss: 1, blut: 1 }, tags: [], effects: ['dashCut'], unlock: { stat: 'bossKills', min: 3 }, icon: { shape: 'torus', color: '#a01a1a' } },
   geisterarm: { name: 'Geisterarm', short: 'Du bist nicht allein.', desc: 'Jeder 4. Schlag trifft kurz darauf ein zweites Mal als Geisterschlag (60 % Schaden).', type: 'passive', quality: 3, pools: { geheim: 1 }, tags: [], effects: ['ghostArm'], unlock: { stat: 'runs', min: 25 }, icon: { shape: 'stick', color: '#8ae8ff' } },
   galle: { name: 'Galle im Magen', short: 'Es kommt hoch.', desc: 'Wenn du Schaden nimmst, spuckst du Säure nach vorn (30 Schaden).', type: 'passive', quality: 2, pools: { geheim: 1, blut: 1 }, tags: ['aas'], effects: ['bile'], unlock: { stat: 'kills', min: 1000 }, icon: { shape: 'sphere', color: '#8aff3a' } },
-  fresslust: { name: 'Fresslust', short: 'Mehr davon.', desc: 'Blut-Globs heilen doppelt so viel, Health-Kisten nur noch halb.', type: 'passive', quality: 1, pools: { schatz: 1 }, tags: ['blut', 'aas'], effects: ['gluttony'], icon: { shape: 'sphere', color: '#ff2a3a' } },
+  fresslust: { name: 'Fresslust', short: 'Mehr davon.', desc: 'Blut-Globs füllen die Blutphiole doppelt so schnell. Health-Kisten geben keine Phiolen-Ladung mehr, sondern heilen nur halb so viel direkt.', type: 'passive', quality: 1, pools: { schatz: 1 }, tags: ['blut', 'aas'], effects: ['gluttony'], icon: { shape: 'sphere', color: '#ff2a3a' } },
   nagelgurt: { name: 'Nagelgurt', short: 'Es klimpert.', desc: 'Gegner lassen deutlich öfter Munition fallen (+8 %).', type: 'passive', quality: 1, pools: { kraemer: 1, truhe: 1 }, tags: [], effects: ['ammoDrops'], icon: { shape: 'cyl', color: '#4a5562' } },
   schlachterehre: { name: 'Schlachterehre', short: 'Gnadenstoß.', desc: 'Gegner unter 20 % Leben werden vom nächsten Nahkampf-Treffer enthauptet (nicht bei Bossen).', type: 'passive', quality: 3, pools: { boss: 1 }, tags: ['schneide'], effects: ['execute'], unlock: { stat: 'decaps', min: 300 }, icon: { shape: 'blade', color: '#d8303a' } },
   schaedelplatte: { name: 'Zersplitterte Schädelplatte', short: 'Klingeln im Kopf.', desc: 'Kopftreffer mit stumpfen Waffen betäuben 1 s.', type: 'passive', quality: 2, pools: { schatz: 1 }, tags: ['wucht'], effects: ['skullStun'], unlock: { stat: 'bestFloor', min: 5 }, icon: { shape: 'plate', color: '#d8d0c0' } },
@@ -54,12 +54,12 @@ export const ITEMS = {
   zeitgerinnsel: { name: 'Zeitgerinnsel', short: 'Alles wird zäh.', desc: '3 Kills innerhalb von 2 s: Die Welt läuft 3 s in Zeitlupe, du bleibst normal schnell.', type: 'passive', quality: 4, pools: { blut: 1, geheim: 1 }, tags: [], effects: ['timeClot'], unlock: { stat: 'bestFloor', min: 15 }, icon: { shape: 'octa', color: '#7a0a2a' } },
 
   // ---------- Aktiv (Taste E, Ladung = Kills) ----------
-  knochenwuerfel: { name: 'Knochenwürfel', short: 'Noch mal.', desc: 'Würfelt alle Item-Sockel im Umkreis von 10 m neu.', type: 'active', quality: 3, charge: 6, pools: { schatz: 0.7, geheim: 1 }, tags: [], effects: ['reroll'], unlock: { stat: 'runs', min: 10 }, icon: { shape: 'box', color: '#e8e0d0' } },
-  fleischwolf: { name: 'Fleischwolf', short: 'Nichts verkommt.', desc: 'Alle Leichen im Umkreis von 10 m werden zu heilenden Blut-Globs.', type: 'active', quality: 2, charge: 4, pools: { schatz: 1, boss: 1 }, tags: ['aas'], effects: ['grinder'], icon: { shape: 'cyl', color: '#9aa3ad' } },
-  kreischglocke: { name: 'Kreischglocke', short: 'Lauft.', desc: 'Alle Gegner im Umkreis von 10 m fliehen 4 s vor dir (Bosse 1,5 s).', type: 'active', quality: 1, charge: 3, pools: { schatz: 1, kraemer: 1 }, tags: [], effects: ['bell'], icon: { shape: 'cone', color: '#c8a040' } },
-  wutspritze: { name: 'Wutspritze', short: 'Rot sehen.', desc: '6 s doppeltes Schlagtempo. Treffer lösen eine kurze Zeitlupe aus.', type: 'active', quality: 2, charge: 6, pools: { schatz: 1, blut: 1 }, tags: ['blut'], effects: ['rage'], unlock: { stat: 'transforms', min: 1 }, icon: { shape: 'stick', color: '#ff2a2a' } },
+  knochenwuerfel: { name: 'Knochenwürfel', short: 'Noch mal.', desc: 'Würfelt alle Item-Sockel im Umkreis von 10 m neu.', type: 'active', quality: 3, charge: 4, pools: { schatz: 0.7, geheim: 1 }, tags: [], effects: ['reroll'], unlock: { stat: 'runs', min: 10 }, icon: { shape: 'box', color: '#e8e0d0' } },
+  fleischwolf: { name: 'Fleischwolf', short: 'Nichts verkommt.', desc: 'Alle Leichen im Umkreis von 10 m werden zu Blut-Globs (füllen die Blutphiole).', type: 'active', quality: 2, charge: 3, pools: { schatz: 1, boss: 1 }, tags: ['aas'], effects: ['grinder'], icon: { shape: 'cyl', color: '#9aa3ad' } },
+  kreischglocke: { name: 'Kreischglocke', short: 'Lauft.', desc: 'Alle Gegner im Umkreis von 10 m fliehen 4 s vor dir (Bosse 1,5 s).', type: 'active', quality: 1, charge: 2, pools: { schatz: 1, kraemer: 1 }, tags: [], effects: ['bell'], icon: { shape: 'cone', color: '#c8a040' } },
+  wutspritze: { name: 'Wutspritze', short: 'Rot sehen.', desc: '6 s doppeltes Schlagtempo. Treffer lösen eine kurze Zeitlupe aus.', type: 'active', quality: 2, charge: 4, pools: { schatz: 1, blut: 1 }, tags: ['blut'], effects: ['rage'], unlock: { stat: 'transforms', min: 1 }, icon: { shape: 'stick', color: '#ff2a2a' } },
   leichenzuender: { name: 'Leichenzünder', short: 'Die Toten knallen.', desc: 'Die nächste Leiche in Blickrichtung (bis 15 m) explodiert: 60 Schaden im Umkreis von 3,5 m.', type: 'active', quality: 2, charge: 2, pools: { schatz: 1, geheim: 1 }, tags: ['knall'], effects: ['corpseBomb'], icon: { shape: 'cyl', color: '#ff6a1a' } },
-  enterkette: { name: 'Enterkette', short: 'Hab dich.', desc: 'Zieht dich zum anvisierten Gegner (bis 14 m). Der Aufprall betäubt ihn 1,2 s.', type: 'active', quality: 2, charge: 3, pools: { schatz: 1, boss: 1 }, tags: ['stich'], effects: ['grapple'], unlock: { stat: 'bestFloor', min: 6 }, icon: { shape: 'hook', color: '#5d6670' } },
+  enterkette: { name: 'Enterkette', short: 'Hab dich.', desc: 'Zieht dich zum anvisierten Gegner (bis 14 m). Der Aufprall betäubt ihn 1,2 s.', type: 'active', quality: 2, charge: 2, pools: { schatz: 1, boss: 1 }, tags: ['stich'], effects: ['grapple'], unlock: { stat: 'bestFloor', min: 6 }, icon: { shape: 'hook', color: '#5d6670' } },
 
   // ---------- Talismane ----------
   abgenagter_finger: { name: 'Abgenagter Finger', short: 'Zeigt auf Zähne.', desc: '+10 % Chance auf Zähne von Gegnern.', type: 'talisman', quality: 1, pools: { kraemer: 1, truhe: 1 }, tags: [], effects: ['toothLuck'], icon: { shape: 'stick', color: '#e8d8c0' } },
@@ -115,7 +115,7 @@ export function setProgress(collectedIds) {
 
 // ---------- Werte ----------
 // Ablauf: Basiswerte → flache Boni addieren → Multiplikatoren multiplizieren → Grenzen.
-export const STAT_CAPS = { swing: 2, rangeAdd: 1.2, move: 11, dashCdMin: 0.35, cleaveMax: 8 }
+export const STAT_CAPS = { swing: 2, rangeAdd: 1.2, move: 7, dashCdMin: 0.35, cleaveMax: 8, dodgeCostMin: 0.4 }
 
 function collectMods(sources, kind) {
   const add = {}
@@ -154,6 +154,7 @@ export function computeStats(weapon, player, sources = []) {
     lifesteal: (weapon.lifesteal ?? 0) + a('lifesteal'),
     move: Math.min(STAT_CAPS.move, player.speed * m('move')),
     dashCd: Math.max(STAT_CAPS.dashCdMin, player.dashCooldown * m('dashCd')),
+    dodgeCost: Math.max(STAT_CAPS.dodgeCostMin, m('dodgeCost')), // Multiplikator auf die Ausdauerkosten des Ausweichens
     comboWindow: player.comboWindow + a('comboWindow'),
     luck: a('luck'),
   }
@@ -268,11 +269,12 @@ export const ROOMS = {
 export const PRICES = { item: 15, talisman: 8, ampulle: 4, key: 5, health: 3 }
 
 export const DROPS = {
-  toothKill: 0.08,
-  toothDecap: 0.35,
+  // weniger Gegner je Ebene (combat.js COMBAT.density) → höhere Chancen je Kill, damit die Wirtschaft gleich bleibt
+  toothKill: 0.15,
+  toothDecap: 0.5,
   toothCrush: [1, 2],
-  keyKill: 0.03,
-  ampulleKill: 0.015,
+  keyKill: 0.055,
+  ampulleKill: 0.028,
   luck: 0.02, // je Glückspunkt mehr auf alle Drop-Chancen
 }
 

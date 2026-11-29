@@ -14,8 +14,9 @@
   Werte, Freischaltungen – Node-testbar), itemsys.js (Sockel, Sonderräume, Pakte, Effekte im Spiel).
 
   Steuerung: Klick fängt die Maus, WASD laufen, Maus zielt, Linksklick schlägt/schießt, Leertaste/Shift/
-  Rechtsklick sprintet, 1–3/Mausrad wechselt die Waffe, E aktives Item, Q Ampulle, TAB (halten) Items und Werte,
-  P/ESC pausiert.
+  Rechtsklick blockt (rechtzeitig: Parade), Leertaste weicht aus, R trinkt die Blutphiole (mit Schusswaffe:
+  nachladen), 1–3/Mausrad wechselt die Waffe, E aktives Item, Q Ampulle, TAB (halten) Items und Werte, P/ESC pausiert.
+  Kampfsystem (Souls-Stil): combat.js, Plan in docs/crawler-kampfsystem.md.
 -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -150,13 +151,14 @@ function onPointerDown(event) {
   if (mode === 'title' || mode === 'paused') return begin()
   if (mode === 'dead') return
   if (!locked.value) lockPointer()
-  if (event.button === 2) return game?.dash()
+  if (event.button === 2) return game?.setGuard(true)
   if (event.button !== 0) return
   game?.setFiring(true)
 }
 
 function onPointerUp(event) {
   if (event.button === 0) game?.setFiring(false)
+  if (event.button === 2) game?.setGuard(false)
 }
 
 function onMouseMove(event) {
@@ -210,7 +212,7 @@ function onKeyDown(event) {
   } else if (event.code === 'KeyP') game?.togglePause()
   else if (event.code === 'Space') {
     event.preventDefault()
-    if (mode === 'play') game?.dash()
+    if (mode === 'play' && !event.repeat) game?.dodge()
   } else if (['ControlLeft', 'ControlRight', 'KeyC'].includes(event.code)) {
     event.preventDefault()
     if (!event.repeat) game?.slide()
@@ -244,6 +246,7 @@ function onLockChange() {
 
 function onBlur() {
   overview.value = false
+  game?.setGuard(false)
   game?.pause()
 }
 
@@ -332,6 +335,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div v-if="hud.boss && playing" class="crawler__boss">
         <div class="crawler__boss-name">{{ hud.boss.name }}</div>
         <div class="crawler__boss-bar"><div :style="{ width: `${hud.boss.hp * 100}%` }" /></div>
+        <div v-if="hud.boss.posture != null" class="crawler__posture" :class="{ broken: hud.boss.broken }"><i :style="{ width: `${(1 - hud.boss.posture) * 50}%` }" /><i class="r" :style="{ width: `${(1 - hud.boss.posture) * 50}%` }" /></div>
       </div>
 
       <!-- Oben rechts: Punkte, zurück -->
@@ -354,6 +358,12 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         <div v-if="inv.banner.text" class="crawler__banner-text">{{ inv.banner.text }}</div>
         <div v-if="inv.banner.desc" class="crawler__banner-desc">{{ inv.banner.desc }}</div>
       </div>
+      <!-- Gegner unter dem Fadenkreuz: Leben und Haltung -->
+      <div v-if="hud.target && playing" class="crawler__target">
+        <div class="crawler__target-name">{{ hud.target.name }}</div>
+        <div class="crawler__target-hp"><i :style="{ width: `${hud.target.hp * 100}%` }" /></div>
+        <div class="crawler__posture small" :class="{ broken: hud.target.broken }"><i :style="{ width: `${(1 - hud.target.posture) * 50}%` }" /><i class="r" :style="{ width: `${(1 - hud.target.posture) * 50}%` }" /></div>
+      </div>
       <div v-if="inv?.prompt && playing" class="crawler__prompt">
         <div>{{ inv.prompt.text }}</div>
         <div v-if="inv.prompt.desc" class="crawler__prompt-desc">{{ inv.prompt.desc }}</div>
@@ -370,7 +380,13 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <div :style="{ width: `${hpRatio * 100}%` }" />
           <span v-if="hud.armor" class="crawler__armor" :style="{ width: `${Math.min(100, (hud.armor / hud.maxHp) * 100)}%` }" />
         </div>
-        <div class="crawler__dash" :class="{ on: hud.dashReady }">{{ hud.movement }}</div>
+        <div class="crawler__stamina" :class="{ low: !hud.dashReady }"><div :style="{ width: `${(hud.stamina ?? 1) * 100}%` }" /></div>
+        <div class="crawler__flask" :class="{ drinking: hud.flask?.drinking }" title="Blutphiole (R)">
+          <span class="crawler__key">R</span>
+          <i v-for="n in hud.flask?.max ?? 0" :key="n" :class="{ on: n <= hud.flask.charges }" />
+          <b v-if="hud.flask && hud.flask.charges < hud.flask.max" :style="{ width: `${hud.flask.fill * 100}%` }" />
+        </div>
+        <div class="crawler__dash" :class="{ on: hud.movement === 'BLOCK', bad: hud.stunned }">{{ hud.movement }}</div>
       </div>
 
       <!-- Unten Mitte: aktives Item (E), Talisman, Ampullen (Q) -->
@@ -449,7 +465,9 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
           <div><b>KLICK</b> zuschlagen (3er-Kombo) / schießen</div>
           <div><b>HALTEN</b> Wuchtschlag aufladen</div>
           <div><b>SHIFT</b> rennen · <b>STRG / C</b> sliden</div>
-          <div><b>LEERTASTE</b> Dash · <b>F</b> Taschenlampe · <b>R</b> nachladen</div>
+          <div><b>RECHTSKLICK</b> blocken · rechtzeitig: <b>parieren</b></div>
+          <div><b>LEERTASTE</b> ausweichen · <b>R</b> Blutphiole / nachladen</div>
+          <div><b>F</b> Taschenlampe</div>
           <div><b>1 2 3 / RAD</b> Nahkampf · Schrotflinte · Nagler</div>
           <div><b>E</b> aktives Item · <b>Q</b> Ampulle</div>
           <div><b>TAB</b> Items &amp; Werte · <b>ESC</b> Pause</div>
@@ -779,6 +797,100 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   height: 100%;
   background: linear-gradient(#ff4a4a, #9a0c12);
   transition: width 0.15s steps(3);
+}
+/* ---------- Kampf: Ausdauer, Blutphiole, Haltung, Ziel ---------- */
+.crawler__stamina {
+  margin-top: 4px;
+  width: clamp(120px, 20vw, 200px);
+  height: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.6);
+}
+.crawler__stamina div {
+  height: 100%;
+  background: linear-gradient(#d8f07a, #6a9a1a);
+}
+.crawler__stamina.low div {
+  background: linear-gradient(#f0c05a, #9a5a1a);
+}
+.crawler__flask {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding-left: 18px;
+}
+.crawler__flask .crawler__key {
+  top: -1px;
+  left: 0;
+}
+.crawler__flask i {
+  width: 10px;
+  height: 16px;
+  border-radius: 3px 3px 5px 5px;
+  border: 2px solid rgba(255, 120, 120, 0.6);
+  background: rgba(0, 0, 0, 0.5);
+}
+.crawler__flask i.on {
+  background: linear-gradient(#ff4a5a, #8a0a14);
+  box-shadow: 0 0 6px #ff2a3a;
+}
+.crawler__flask b {
+  height: 3px;
+  max-width: 34px;
+  background: #ff4a5a;
+  align-self: flex-end;
+}
+.crawler__flask.drinking i.on {
+  animation: blink 0.3s steps(2) infinite;
+}
+.crawler__posture {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+  height: 5px;
+  background: rgba(0, 0, 0, 0.5);
+}
+.crawler__posture i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(#ffd84a, #c88a1a);
+}
+.crawler__posture.small {
+  height: 3px;
+}
+.crawler__posture.broken i {
+  background: #fff;
+  animation: blink 0.25s steps(2) infinite;
+}
+.crawler__target {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 74px);
+  transform: translateX(-50%);
+  width: 130px;
+  pointer-events: none;
+  text-align: center;
+  text-shadow: 2px 2px 0 #000;
+}
+.crawler__target-name {
+  font-size: 7px;
+  color: #d8c8c8;
+  margin-bottom: 3px;
+}
+.crawler__target-hp {
+  height: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(0, 0, 0, 0.5);
+}
+.crawler__target-hp i {
+  display: block;
+  height: 100%;
+  background: #c4161c;
+}
+.crawler__dash.bad {
+  color: var(--c-red);
 }
 .crawler__dash {
   margin-top: 6px;

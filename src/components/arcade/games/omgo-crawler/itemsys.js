@@ -1039,6 +1039,11 @@ export function createItemSystem(ctx) {
     if (a.charge >= a.max) audio.charged()
   }
 
+  /** Parade (engine.js): lädt das aktive Item um 1 */
+  function onParry() {
+    if (inv?.active) addCharge(1)
+  }
+
   function useActive() {
     const a = inv?.active
     if (!a) return
@@ -1518,6 +1523,7 @@ export function createItemSystem(ctx) {
     onFloorLeave,
     useActive,
     useAmpulle,
+    onParry,
     hud,
     dispose,
     get worldScale() {

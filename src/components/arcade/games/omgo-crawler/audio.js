@@ -244,6 +244,46 @@ export function createAudio() {
       tone({ freq: 220, endFreq: 660, duration: 1.2, volume: 0.15, type: 'sawtooth', delay: 0.2 })
       burst({ duration: 1.5, volume: 0.35, freq: 300, endFreq: 3000, q: 1 })
     },
+    // ---------- Kampfsystem ----------
+    /** Parade: helles Klirren mit Nachklang */
+    parry() {
+      tone({ freq: 2400, endFreq: 2200, duration: 0.5, volume: 0.22, type: 'triangle' })
+      tone({ freq: 3600, endFreq: 3300, duration: 0.35, volume: 0.12, type: 'sine' })
+      burst({ duration: 0.08, volume: 0.6, type: 'highpass', freq: 3500 })
+      tone({ freq: 160, endFreq: 80, duration: 0.2, volume: 0.35, type: 'triangle' })
+    },
+    /** Block: dumpfer, metallischer Schlag */
+    block() {
+      burst({ duration: 0.1, volume: 0.5, type: 'bandpass', freq: 1400, q: 3 })
+      tone({ freq: 220, endFreq: 120, duration: 0.18, volume: 0.35, type: 'square' })
+    },
+    /** Deckung gebrochen */
+    guardBreak() {
+      burst({ duration: 0.35, volume: 0.7, type: 'bandpass', freq: 900, endFreq: 200, q: 2 })
+      tone({ freq: 300, endFreq: 60, duration: 0.5, volume: 0.4, type: 'sawtooth' })
+    },
+    /** Warnung vor unblockbarem Angriff: tiefer, schneidender Ton */
+    warn() {
+      tone({ freq: 70, endFreq: 70, duration: 0.45, volume: 0.35, type: 'sawtooth' })
+      tone({ freq: 1400, endFreq: 1900, duration: 0.3, volume: 0.12, type: 'square' })
+    },
+    /** Haltung des Gegners gebrochen */
+    postureBreak() {
+      tone({ freq: 500, endFreq: 1000, duration: 0.3, volume: 0.25, type: 'triangle' })
+      tone({ freq: 750, endFreq: 1500, duration: 0.3, volume: 0.18, type: 'triangle', delay: 0.06 })
+      burst({ duration: 0.3, volume: 0.35, type: 'highpass', freq: 2000 })
+    },
+    /** Todesstoß */
+    deathblow() {
+      tone({ freq: 90, endFreq: 30, duration: 0.7, volume: 0.7, type: 'sawtooth' })
+      burst({ duration: 0.6, volume: 0.6, freq: 1200, endFreq: 80, q: 2 })
+    },
+    /** Wutschrei (Schlächter Phase 2) */
+    roar() {
+      tone({ freq: 55, endFreq: 38, duration: 1.4, volume: 0.6, type: 'sawtooth' })
+      tone({ freq: 110, endFreq: 70, duration: 1.3, volume: 0.35, type: 'sawtooth' })
+      burst({ duration: 1.4, volume: 0.45, type: 'bandpass', freq: 400, endFreq: 200, q: 1 })
+    },
     /** Bell (Kreischglocke) */
     bell() {
       for (const m of [1, 2.76, 5.4]) tone({ freq: 420 * m, endFreq: 410 * m, duration: 1.4 / m, volume: 0.2 / m, type: 'sine' })
