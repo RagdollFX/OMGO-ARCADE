@@ -15,7 +15,8 @@ function seeded(seed = 1) {
 test('Normale Zombies skalieren wie geplant', () => {
   const at = (wave) => enemyStats('walker', wave)
   assert.deepEqual([at(1).hp, at(1).damage], [65, 8])
-  assert.deepEqual([at(10).hp, at(10).damage], [111, 11])
+  assert.deepEqual([at(10).hp, at(10).damage], [100, 11]) // Atempause Welle 5–11: −10 % HP
+  assert.equal(at(12).hp, Math.round(65 * (1 + 0.065 * 11 + 0.0015 * 121)))
   // Die Planbeispiele runden leicht anders als die Formel (181/507/1450) – maßgeblich ist die Formel
   assert.deepEqual([at(20).hp, at(20).damage], [180, 14])
   assert.equal(at(30).hp, 270)
@@ -25,7 +26,8 @@ test('Normale Zombies skalieren wie geplant', () => {
 })
 
 test('Zombieanzahl, Spawnphase und Aktiv-Limit', () => {
-  assert.deepEqual([1, 5, 10, 20, 30, 50, 75, 100].map(waveCount), [25, 52, 94, 204, 350, 479, 629, 779])
+  // Welle 5–11 mit Atempause (−10 % / −20 % Zombies)
+  assert.deepEqual([1, 5, 8, 10, 12, 20, 30, 50, 75, 100].map(waveCount), [25, 47, 61, 75, 113, 204, 350, 479, 629, 779])
   assert.equal(waveCount(150), 1079) // danach linear weiter
   assert.equal(spawnDuration(1), 35)
   assert.equal(spawnDuration(40), 55)

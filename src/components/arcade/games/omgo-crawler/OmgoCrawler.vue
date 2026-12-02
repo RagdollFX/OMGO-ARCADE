@@ -338,6 +338,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         <div class="crawler__boss-name">{{ hud.boss.name }}</div>
         <div class="crawler__boss-bar"><div :style="{ width: `${hud.boss.hp * 100}%` }" /></div>
         <div v-if="hud.boss.posture != null" class="crawler__posture" :class="{ broken: hud.boss.broken }"><i :style="{ width: `${(1 - hud.boss.posture) * 50}%` }" /><i class="r" :style="{ width: `${(1 - hud.boss.posture) * 50}%` }" /></div>
+        <div v-if="hud.boss.guardMax" class="crawler__guard" :class="{ down: !hud.boss.guardUp }"><i v-for="n in hud.boss.guardMax" :key="n" :class="{ on: n <= hud.boss.guard }" /></div>
       </div>
 
       <!-- Oben rechts: Punkte, zurück -->
@@ -365,6 +366,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
         <div class="crawler__target-name">{{ hud.target.name }}</div>
         <div class="crawler__target-hp"><i :style="{ width: `${hud.target.hp * 100}%` }" /></div>
         <div class="crawler__posture small" :class="{ broken: hud.target.broken }"><i :style="{ width: `${(1 - hud.target.posture) * 50}%` }" /><i class="r" :style="{ width: `${(1 - hud.target.posture) * 50}%` }" /></div>
+        <div v-if="hud.target.guardMax" class="crawler__guard" :class="{ down: !hud.target.guardUp }"><i v-for="n in hud.target.guardMax" :key="n" :class="{ on: n <= hud.target.guard }" /></div>
       </div>
       <div v-if="inv?.prompt && playing" class="crawler__prompt">
         <div>{{ inv.prompt.text }}</div>
@@ -934,6 +936,26 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
   display: block;
   height: 100%;
   background: linear-gradient(#ffd84a, #c88a1a);
+}
+/* Deckungspunkte der Gegner (combat.js GUARD): hell = Punkt da, gedimmt = Deckung gerade unten (offen) */
+.crawler__guard {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.crawler__guard i {
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border: 1px solid rgba(220, 220, 220, 0.7);
+  background: transparent;
+}
+.crawler__guard i.on {
+  background: #e8e4d8;
+}
+.crawler__guard.down i {
+  opacity: 0.35;
 }
 .crawler__posture.small {
   height: 3px;

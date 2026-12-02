@@ -45,7 +45,7 @@ export const DEFAULT_MELEE = 'axe'
 export const MELEE_ORDER = Object.keys(MELEE)
 
 // Schlagablauf bei speed 1 (s): Ausholen, Schlag (Klinge fegt durch die Bahn), Erholung
-export const SWING = { windup: 0.34, strike: 0.1, recover: 0.4, comboWindow: 0.32, chargeMin: 0.3, chargeFull: 0.95 }
+export const SWING = { windup: 0.37, strike: 0.1, recover: 0.4, comboWindow: 0.32, chargeMin: 0.3, chargeFull: 0.95 }
 
 // Feuerwaffen sind Beiwerk: Munition ist selten
 export const GUNS = {

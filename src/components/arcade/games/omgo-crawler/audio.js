@@ -156,9 +156,13 @@ export function createAudio() {
     spit() {
       burst({ duration: 0.25, volume: 0.35, type: 'bandpass', freq: 300, endFreq: 900, q: 6 })
     },
-    hurt() {
-      tone({ freq: 180, endFreq: 70, duration: 0.25, volume: 0.45, type: 'square' })
-      burst({ duration: 0.15, volume: 0.35, freq: 800, endFreq: 200 })
+    /** Treffer am Spieler: dumpfer Körpertreffer, je mehr Schaden, desto tiefer und lauter */
+    hurt(dmg = 10) {
+      const k = Math.min(1.6, 0.6 + dmg / 25)
+      tone({ freq: 95, endFreq: 38, duration: 0.32, volume: 0.55 * k, type: 'sine' })
+      burst({ duration: 0.12, volume: 0.5 * k, freq: 420, endFreq: 90 })
+      tone({ freq: 180, endFreq: 70, duration: 0.22, volume: 0.3, type: 'square' })
+      burst({ duration: 0.18, volume: 0.25, type: 'bandpass', freq: 1500, endFreq: 500, q: 1.5, delay: 0.02 })
     },
     pickup() {
       tone({ freq: 520, endFreq: 880, duration: 0.12, volume: 0.2, type: 'square' })
@@ -253,9 +257,12 @@ export function createAudio() {
       tone({ freq: 160, endFreq: 80, duration: 0.2, volume: 0.35, type: 'triangle' })
     },
     /** Block: dumpfer, metallischer Schlag */
-    block() {
+    /** Schlag prallt auf die Deckung: metallischer Klang + dumpfer Stoß in den Armen (weight ≈ 0,5…1,8) */
+    block(weight = 1) {
       burst({ duration: 0.1, volume: 0.5, type: 'bandpass', freq: 1400, q: 3 })
       tone({ freq: 220, endFreq: 120, duration: 0.18, volume: 0.35, type: 'square' })
+      tone({ freq: 80, endFreq: 40, duration: 0.2 + 0.08 * weight, volume: 0.3 * weight, type: 'sine' })
+      tone({ freq: 1900, endFreq: 1750, duration: 0.25, volume: 0.06 * weight, type: 'triangle', delay: 0.01 })
     },
     /** Deckung gebrochen */
     guardBreak() {

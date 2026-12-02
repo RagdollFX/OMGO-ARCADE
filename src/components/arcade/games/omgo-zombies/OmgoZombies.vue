@@ -7,9 +7,11 @@
 
   Steuerung: WASD/Pfeile laufen, Maus zielt, Linksklick (halten) schießt, Rechtsklick/F stellt eine
   Barrikade auf, R lädt nach, P pausiert. Waffenwahl: 1–7, Level-up: 1–5 oder Klick.
+  Touch (Handy): linke Bildschirmhälfte = Bewegungs-Stick, rechte Hälfte = Ziel-Stick (halten feuert,
+  mit Zielhilfe), Buttons für Nachladen, Barrikade und Pause.
 -->
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useMusicDuck } from '../../core/menuMusic.js'
 import { createGame } from './engine'
 
@@ -106,7 +108,126 @@ function onPointerUp() {
 }
 
 function onBlur() {
+  releaseSticks()
   game?.pause()
+}
+
+// ---------- Touch-Steuerung ----------
+const STICK_RADIUS = 56 // px, so weit lässt sich der Knopf ziehen
+const isTouch = ref(typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches)
+// Schwebende Sticks: erscheinen dort, wo der Daumen aufsetzt
+const sticks = reactive({
+  move: { id: null, x0: 0, y0: 0, dx: 0, dy: 0 },
+  aim: { id: null, x0: 0, y0: 0, dx: 0, dy: 0 },
+})
+const touchActive = computed(
+  () => isTouch.value && !!hud.value && !hud.value.select && !hud.value.choice && !hud.value.paused && !hud.value.over,
+)
+
+function stickFor(id) {
+  if (sticks.move.id === id) return 'move'
+  if (sticks.aim.id === id) return 'aim'
+  return null
+}
+
+function onTouchDown(event) {
+  if (event.pointerType === 'mouse') return
+  const rect = event.currentTarget.getBoundingClientRect()
+  const side = event.clientX - rect.left < rect.width / 2 ? 'move' : 'aim'
+  const st = sticks[side]
+  if (st.id != null) return
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+  Object.assign(st, { id: event.pointerId, x0: event.clientX - rect.left, y0: event.clientY - rect.top, dx: 0, dy: 0 })
+  if (side === 'move') game?.setMove(0, 0)
+  else {
+    game?.setAimStick(null)
+    game?.setFiring(true)
+  }
+}
+
+function onTouchMove(event) {
+  const side = stickFor(event.pointerId)
+  if (!side) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  const st = sticks[side]
+  let dx = event.clientX - rect.left - st.x0
+  let dy = event.clientY - rect.top - st.y0
+  const len = Math.hypot(dx, dy)
+  if (len > STICK_RADIUS) {
+    // Der Stick wandert mit, wenn der Daumen weiter rutscht
+    st.x0 += (dx / len) * (len - STICK_RADIUS)
+    st.y0 += (dy / len) * (len - STICK_RADIUS)
+    dx = (dx / len) * STICK_RADIUS
+    dy = (dy / len) * STICK_RADIUS
+  }
+  st.dx = dx
+  st.dy = dy
+  if (side === 'move') {
+    // kleine Totzone, danach analog
+    const k = Math.hypot(dx, dy) < 6 ? 0 : 1 / STICK_RADIUS
+    game?.setMove(dx * k, dy * k)
+  } else if (Math.hypot(dx, dy) > 8) game?.setAimStick(dx, dy)
+}
+
+function onTouchUp(event) {
+  const side = stickFor(event.pointerId)
+  if (!side) return
+  sticks[side].id = null
+  if (side === 'move') game?.setMove(null)
+  else {
+    game?.setAimStick(null)
+    game?.setFiring(false)
+  }
+}
+
+function releaseSticks() {
+  if (sticks.move.id != null) game?.setMove(null)
+  if (sticks.aim.id != null) {
+    game?.setAimStick(null)
+    game?.setFiring(false)
+  }
+  sticks.move.id = sticks.aim.id = null
+}
+
+const stickStyle = (st) => ({ left: `${st.x0}px`, top: `${st.y0}px` })
+const knobStyle = (st) => ({ transform: `translate(${st.dx}px, ${st.dy}px)` })
+
+// Jede Berührung schaltet die Touch-Steuerung ein, ein Mausklick wieder aus
+let lastDownAt = 0
+function onAnyPointer(event) {
+  lastDownAt = performance.now()
+  if (event.pointerType === 'touch' || event.pointerType === 'pen') isTouch.value = true
+  else if (event.pointerType === 'mouse') isTouch.value = false
+}
+
+// Overlays (Level-up, Pause, Game Over) lösen die Sticks. Der Feuer-Daumen, der beim Aufgehen einer
+// Auswahl noch auf dem Bildschirm liegt, darf beim Loslassen keine Karte wählen: es zählt nur ein
+// Finger, der danach neu aufsetzt (plus eine kurze Sperre gegen hektisches Weitertippen)
+let choiceOpenedAt = 0
+// Kennung des gerade offenen Overlays; ändert sich auch bei zwei Level-ups direkt hintereinander
+const overlayKey = computed(() => {
+  const h = hud.value
+  if (!h) return ''
+  if (h.choice) return `choice:${h.choice.source}:${h.choice.cards.map((c) => c.title).join(',')}:${h.level}`
+  if (h.select) return 'select'
+  if (h.over) return 'over'
+  return h.paused ? 'paused' : ''
+})
+watch(overlayKey, (key) => {
+  if (!key) return
+  releaseSticks()
+  choiceOpenedAt = performance.now()
+})
+const freshTap = (lock) => !isTouch.value || (lastDownAt > choiceOpenedAt && performance.now() - choiceOpenedAt > lock)
+function pickCard(i) {
+  if (freshTap(350)) game?.chooseCard(i)
+}
+function pickWeapon(id) {
+  if (freshTap(250)) game?.chooseWeapon(id)
+}
+
+function onVisibility() {
+  if (document.hidden) onBlur()
 }
 
 onMounted(() => {
@@ -115,6 +236,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onBlur)
+  window.addEventListener('pointerdown', onAnyPointer, true)
+  document.addEventListener('visibilitychange', onVisibility)
 })
 
 onBeforeUnmount(() => {
@@ -123,6 +246,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('blur', onBlur)
+  window.removeEventListener('pointerdown', onAnyPointer, true)
+  document.removeEventListener('visibilitychange', onVisibility)
 })
 
 const pad = (n, len = 6) => String(n).padStart(len, '0')
@@ -141,6 +266,36 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       @pointercancel="onPointerUp"
       @contextmenu.prevent
     />
+
+    <!-- Touch: Fläche für die beiden Sticks (links laufen, rechts zielen und feuern) -->
+    <div
+      v-if="touchActive"
+      class="zombies__touch"
+      @pointerdown.prevent="onTouchDown"
+      @pointermove="onTouchMove"
+      @pointerup="onTouchUp"
+      @pointercancel="onTouchUp"
+      @contextmenu.prevent
+    >
+      <template v-for="(st, side) in sticks" :key="side">
+        <div v-if="st.id != null" class="zombies__stick" :class="`zombies__stick--${side}`" :style="stickStyle(st)">
+          <div class="zombies__stick-knob" :style="knobStyle(st)" />
+        </div>
+      </template>
+      <div v-if="sticks.move.id == null" class="zombies__stick-hint zombies__stick-hint--move">LAUFEN</div>
+      <div v-if="sticks.aim.id == null" class="zombies__stick-hint zombies__stick-hint--aim">ZIELEN<br />FEUER</div>
+    </div>
+    <div v-if="touchActive" class="zombies__touch-buttons">
+      <button type="button" class="zombies__tbtn zombies__tbtn--small" aria-label="Pause" @pointerdown.stop.prevent="game?.togglePause()">
+        <v-icon icon="mdi-pause" size="18" />
+      </button>
+      <button type="button" class="zombies__tbtn" aria-label="Nachladen" @pointerdown.stop.prevent="game?.reload()">
+        <v-icon icon="mdi-reload" size="22" />
+      </button>
+      <button type="button" class="zombies__tbtn" aria-label="Barrikade" @pointerdown.stop.prevent="game?.placeBarricade()">
+        <v-icon icon="mdi-wall" size="22" /><small>{{ hud.gadget }}</small>
+      </button>
+    </div>
 
     <template v-if="hud">
       <!-- Oben links: Leben, Level/XP, Punkte -->
@@ -221,7 +376,8 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div v-if="hud.message && !hud.choice" :key="hud.message" class="zombies__message">{{ hud.message }}</div>
 
       <div v-if="showHelp && !hud.banner && !hud.message" class="zombies__help">
-        WASD laufen · Maus zielen · Klick schießen (im Schießen langsamer) · Rechtsklick/F Barrikade · R nachladen · P Pause
+        <template v-if="isTouch">Links ziehen: laufen · Rechts ziehen: zielen und feuern (mit Zielhilfe) · Buttons: Nachladen, Barrikade</template>
+        <template v-else>WASD laufen · Maus zielen · Klick schießen (im Schießen langsamer) · Rechtsklick/F Barrikade · R nachladen · P Pause</template>
       </div>
 
       <!-- Waffenwahl vor dem Run -->
@@ -235,7 +391,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
             type="button"
             class="zombies__card zombies__card--gun"
             :class="{ 'zombies__card--last': w.last }"
-            @click="game?.chooseWeapon(w.id)"
+            @click="pickWeapon(w.id)"
           >
             <span class="zombies__card-key">{{ i + 1 }}</span>
             <v-icon :icon="w.icon" size="30" class="zombies__card-icon" />
@@ -267,7 +423,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
             class="zombies__card"
             :class="`zombies__card--${card.kind}`"
             :style="{ '--card': card.color }"
-            @click="game?.chooseCard(i)"
+            @click="pickCard(i)"
           >
             <span class="zombies__card-key">{{ i + 1 }}</span>
             <span class="zombies__card-tag">{{ card.tag }}</span>
@@ -285,7 +441,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
       <div v-if="hud.paused" class="zombies__overlay zombies__overlay--menu">
         <div class="zombies__overlay-title">PAUSE</div>
         <div class="zombies__menu">
-          <v-btn color="primary" class="zombies__btn" @click="game?.togglePause()">Weiter (P / Esc)</v-btn>
+          <v-btn color="primary" class="zombies__btn" @click="game?.togglePause()">Weiter<template v-if="!isTouch"> (P / Esc)</template></v-btn>
           <v-btn variant="outlined" color="error" class="zombies__btn" @click="game?.giveUp()">Run aufgeben</v-btn>
         </div>
         <div v-if="hud.overview" class="zombies__build">
@@ -390,7 +546,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
             </button>
           </div>
         </div>
-        <v-btn color="primary" class="zombies__btn" @click="game?.restart()">Neuer Run (R)</v-btn>
+        <v-btn color="primary" class="zombies__btn" @click="game?.restart()">Neuer Run<template v-if="!isTouch"> (R)</template></v-btn>
       </div>
     </template>
   </div>
@@ -1258,6 +1414,201 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 @media (max-width: 640px) {
   .zombies__stats {
     grid-template-columns: auto auto;
+  }
+}
+
+/* ---------- Touch-Steuerung ---------- */
+.zombies__touch {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.zombies__stick {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(10, 4, 24, 0.25);
+  pointer-events: none;
+}
+
+.zombies__stick--aim {
+  border-color: color-mix(in srgb, var(--z-pink) 60%, transparent);
+}
+
+.zombies__stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(182, 255, 58, 0.55);
+  box-shadow: 0 0 14px rgba(182, 255, 58, 0.6);
+}
+
+.zombies__stick--aim .zombies__stick-knob {
+  background: color-mix(in srgb, var(--z-pink) 60%, transparent);
+  box-shadow: 0 0 14px var(--z-pink);
+}
+
+.zombies__stick-hint {
+  position: absolute;
+  bottom: 18%;
+  width: 92px;
+  height: 92px;
+  margin-left: -46px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  font-size: 7px;
+  line-height: 1.8;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.4);
+  pointer-events: none;
+}
+
+.zombies__stick-hint--move {
+  left: 15%;
+}
+
+.zombies__stick-hint--aim {
+  left: 85%;
+}
+
+.zombies__touch-buttons {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zombies__tbtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 50%;
+  background: rgba(10, 4, 24, 0.55);
+  color: #fff;
+  font-family: var(--z-font);
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.zombies__tbtn:active {
+  background: rgba(182, 255, 58, 0.35);
+}
+
+.zombies__tbtn small {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  min-width: 18px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--z-gold);
+  color: #120a24;
+  font-size: 7px;
+}
+
+.zombies__tbtn--small {
+  align-self: center;
+  width: 40px;
+  height: 40px;
+}
+
+/* ---------- Kleine Bildschirme (Handy quer und hoch) ---------- */
+@media (max-width: 760px), (max-height: 520px) {
+  .zombies__overlay {
+    justify-content: safe center;
+    gap: 10px;
+    padding: 12px 8px;
+  }
+
+  .zombies__choice-sub {
+    font-size: 7px;
+  }
+
+  .zombies__cards {
+    gap: 8px;
+  }
+
+  .zombies__card {
+    width: clamp(104px, 30vw, 150px);
+    min-height: 0;
+    gap: 6px;
+    padding: 20px 6px 10px;
+  }
+
+  .zombies__card-title {
+    font-size: 8px;
+  }
+
+  .zombies__card-text {
+    font-size: 6px;
+  }
+
+  .zombies__gun-stats {
+    font-size: 6px;
+  }
+
+  .zombies__status {
+    top: 8px;
+    left: 8px;
+    gap: 5px;
+  }
+
+  .zombies__weapons {
+    bottom: 6px;
+    transform: translateX(-50%) scale(0.8);
+    transform-origin: bottom center;
+  }
+
+  .zombies__help {
+    bottom: 64px;
+    font-size: 6px;
+  }
+}
+
+/* Handy quer: alle sieben Waffen in einer Reihe, Karten ohne Leerraum */
+@media (max-height: 520px) {
+  .zombies__choice-title {
+    font-size: 18px;
+  }
+
+  .zombies__cards {
+    flex-wrap: nowrap;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .zombies__card {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+    max-width: 150px;
+    padding: 18px 5px 8px;
+  }
+
+  .zombies__card--gun .zombies__card-text {
+    display: none;
+  }
+
+  .zombies__card-tag {
+    font-size: 5px;
   }
 }
 

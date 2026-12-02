@@ -35,6 +35,7 @@ import { createStatus, addBurn, applyFreeze, applyCurse, tickStatus, isFrozen, i
 import { saveRun, loadBest, loadBestWave, loadSkins, unlockSkins, loadSkin, saveSkin } from './records'
 
 const STEP = 1 / 120
+const SPAWN_MIN_DIST = 18 // Tore näher am Spieler bleiben zu (Sichtweite + Rand)
 const SLIME = 0x7dff3a
 const POISON = 0x9dff3a
 const FIRE = 0xff7a1a
@@ -73,7 +74,9 @@ const roman = (n) => ROMAN[n] || String(n)
 export function createGame(canvas, { onHud } = {}) {
   // ---------- Renderer und Szene ----------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  // Touch-Geräte (Handys) rendern mit etwas geringerer Auflösung, sonst wird es dort zu langsam
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2))
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.1
   renderer.shadowMap.enabled = true
@@ -172,6 +175,7 @@ export function createGame(canvas, { onHud } = {}) {
   const playerBlocks = (ix, iz) => !inGrid(ix, iz) || !insideArena(ix, iz) || solid[cellIndex(ix, iz)] || dyn.has(cellIndex(ix, iz))
   const enemyBlocks = (ix, iz) => !inGrid(ix, iz) || solid[cellIndex(ix, iz)] || dyn.has(cellIndex(ix, iz))
   const bossBlocks = (ix, iz) => !inGrid(ix, iz) || solid[cellIndex(ix, iz)] === 2
+  const ghostBlocks = (ix, iz) => !inGrid(ix, iz) || solid[cellIndex(ix, iz)] === 2 || dyn.has(cellIndex(ix, iz))
 
   // Kreis gegen Rasterzellen: herausschieben, liefert die letzte berührte Zelle
   function collide(ent, r, blocks) {
@@ -223,6 +227,11 @@ export function createGame(canvas, { onHud } = {}) {
   const raycaster = new THREE.Raycaster()
   const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -GUN_HEIGHT)
   let firing = false
+  // Touch-Steuerung: Bewegungs-Stick (analog) und Ziel-Stick (Richtung in Weltkoordinaten, x = rechts, z = unten)
+  const moveStick = { x: 0, z: 0, active: false }
+  const aimStick = { x: 0, z: 1, active: false }
+  let touchAim = false // true: Ziel kommt vom Stick statt vom Mauszeiger
+  const AIM_ASSIST = 0.26 // halber Öffnungswinkel der Zielhilfe (rad, ≈ 15°)
 
   let state
   let build
@@ -443,11 +452,13 @@ export function createGame(canvas, { onHud } = {}) {
   }
 
   function pickSpawn() {
-    // Tor möglichst weit weg vom Spieler, mit etwas Zufall – Gegner erscheinen außerhalb des Sichtfelds
+    // Eines der nächsten Tore außerhalb des Sichtfelds, mit etwas Zufall. Auf dem großen Hof wären die
+    // fernsten Tore zu weit weg; die nächsten drei verteilen den Druck auf mehrere Richtungen.
     const p = state.player
-    return [...SPAWNS].sort(
-      (a, b) => Math.hypot(b.x - p.x, b.z - p.z) * rand(0.6, 1.4) - Math.hypot(a.x - p.x, a.z - p.z) * rand(0.6, 1.4),
-    )[0]
+    const list = SPAWNS.map((g) => ({ g, d: Math.hypot(g.x - p.x, g.z - p.z) }))
+    const out = list.filter((x) => x.d >= SPAWN_MIN_DIST).sort((a, b) => a.d - b.d)
+    const pool = out.length ? out.slice(0, 3) : list.sort((a, b) => b.d - a.d).slice(0, 1)
+    return pool[Math.floor(Math.random() * pool.length)].g
   }
 
   function spawnEnemy({ type, elite = false }, at = null, summoned = false) {
@@ -551,10 +562,14 @@ export function createGame(canvas, { onHud } = {}) {
     if (obj.hp > 0) return
     removeObject(obj)
     if (obj.type === 'barrel') {
-      // Kettenreaktion leicht verzögert, damit es knallt statt zu verschmelzen
+      // Kettenreaktion leicht verzögert, damit es knallt statt zu verschmelzen.
+      // Gegen Zombies wächst der Schaden mit deren HP, gegen den Spieler nur wie Zombie-Schaden
+      // (sonst tötet ein Fass ab Welle ~40 sofort)
+      const wave = Math.max(1, state.wave)
       state.pendingBlasts.push({
         x: obj.x, z: obj.z, t: 0.08, radius: BARREL.radius,
-        damage: BARREL.damage * hpMultiplier(Math.max(1, state.wave)), color: 0xff6a20, selfDamage: BARREL.selfDamage,
+        damage: BARREL.damage * hpMultiplier(wave), color: 0xff6a20,
+        selfDamage: (BARREL.selfDamage * damageMultiplier(wave)) / hpMultiplier(wave),
       })
     } else {
       fx.burst({ x: obj.x, z: obj.z, count: 14, color: 0x4a4f6a, speed: 4, size: 0.2, life: 1 })
@@ -1869,12 +1884,23 @@ export function createGame(canvas, { onHud } = {}) {
         const desiredZ = wantMove ? (tz / len) * speed : 0
         e.vx += (desiredX - e.vx) * Math.min(1, dt * 8)
         e.vz += (desiredZ - e.vz) * Math.min(1, dt * 8)
+        // Nettobewegung seit dem letzten Takt (inklusive Wegschieben durch Hindernisse und Nachbarn)
+        const netMove = Math.hypot(e.x - (e.prevX ?? e.x + 1), e.z - (e.prevZ ?? e.z))
+        e.prevX = e.x
+        e.prevZ = e.z
         e.x += e.vx * dt
         e.z += e.vz * dt
         e.yaw = angleLerp(e.yaw, Math.atan2(distance < 4 ? dx : tx, distance < 4 ? dz : tz), Math.min(1, dt * 8))
 
-        // Gegen Barrikaden: hängen bleiben und draufhauen
-        const hit = collide(e, e.radius, enemyBlocks)
+        // Gegen Barrikaden: hängen bleiben und draufhauen.
+        // Große Zombies passen nicht durch jede Lücke, die das Flussfeld (1 Zelle) kennt: wer lange
+        // feststeckt, darf kurz durch Kisten und Absperrungen (nicht durch Zaun und Barrikaden)
+        const ghost = (e.ghost = Math.max(0, (e.ghost ?? 0) - dt)) > 0
+        const hit = collide(e, e.radius, ghost ? ghostBlocks : enemyBlocks)
+        if (wantMove && !e.attacking && netMove < speed * dt * 0.15) {
+          e.stuck = (e.stuck ?? 0) + dt
+          if (e.stuck > 1.5 && !dyn.has(hit)) e.ghost = 1.2
+        } else e.stuck = 0
         const obj = hit >= 0 ? dyn.get(hit) : null
         if (obj && e.attackCd <= 0 && !e.attacking && distance >= reach) {
           e.attacking = true
@@ -1946,7 +1972,7 @@ export function createGame(canvas, { onHud } = {}) {
         a.x -= (dx / d) * (min - d)
         a.z -= (dz / d) * (min - d)
       }
-      collide(a, a.radius, a.boss ? bossBlocks : enemyBlocks)
+      collide(a, a.radius, a.boss ? bossBlocks : a.ghost > 0 ? ghostBlocks : enemyBlocks)
     }
   }
 
@@ -2297,10 +2323,16 @@ export function createGame(canvas, { onHud } = {}) {
     if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1
     if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1
     if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1
+    let amount = 1
+    if (!mx && !mz && moveStick.active) {
+      mx = moveStick.x
+      mz = moveStick.z
+      amount = Math.min(1, Math.hypot(mx, mz))
+    }
     state.moveInput = !!(mx || mz)
     const len = Math.hypot(mx, mz) || 1
     // Beim Schießen läuft man langsamer (Run & Gun hebt das auf, Stille hält einen an)
-    const maxSpeed = s.moveSpeed * (firing && g.reload <= 0 ? s.walk : 1)
+    const maxSpeed = s.moveSpeed * (firing && g.reload <= 0 ? s.walk : 1) * amount
     const tx = (mx / len) * maxSpeed
     const tz = (mz / len) * maxSpeed
     p.vx += (tx - p.vx) * Math.min(1, dt * 14)
@@ -2312,6 +2344,7 @@ export function createGame(canvas, { onHud } = {}) {
     p.moving = Math.min(1, speed / PLAYER.speed)
     p.phase += dt * speed * 2.4
 
+    if (touchAim) touchAimPoint(mx, mz)
     p.yaw = Math.atan2(aim.x - p.x, aim.z - p.z)
     if (firing) fire()
 
@@ -2323,6 +2356,33 @@ export function createGame(canvas, { onHud } = {}) {
         state.pickups.splice(i, 1)
       }
     }
+  }
+
+  // Zielpunkt bei Touch-Steuerung: Richtung des Ziel-Sticks (sonst Laufrichtung), mit Zielhilfe
+  function touchAimPoint(mx, mz) {
+    const p = state.player
+    if (!aimStick.active && (mx || mz)) {
+      const l = Math.hypot(mx, mz)
+      aimStick.x = mx / l
+      aimStick.z = mz / l
+    }
+    const dir = Math.atan2(aimStick.x, aimStick.z)
+    let best = null
+    let bestScore = Infinity
+    const range = Math.min(state.stats.range, state.stats.vision + 2)
+    for (const e of state.enemies) {
+      if (e.dead) continue
+      const dx = e.x - p.x
+      const dz = e.z - p.z
+      const d = Math.hypot(dx, dz)
+      if (d > range) continue
+      const off = angleDiff(dir, Math.atan2(dx, dz))
+      if (off > AIM_ASSIST + Math.atan2(e.radius, d)) continue
+      const score = off * 6 + d * 0.15
+      if (score < bestScore) (bestScore = score), (best = e)
+    }
+    if (best) aim.set(best.x, GUN_HEIGHT, best.z)
+    else aim.set(p.x + aimStick.x * 7, GUN_HEIGHT, p.z + aimStick.z * 7)
   }
 
   // ---------- Takt ----------
@@ -2437,9 +2497,11 @@ export function createGame(canvas, { onHud } = {}) {
     camera.position.set(camPos.x + sx, camPos.y, camPos.z + sz)
     camera.lookAt(camTarget.x + sx * 0.5, 0, camTarget.z + sz * 0.5)
 
-    // Zielpunkt aus der Mausposition
-    raycaster.setFromCamera(pointer, camera)
-    raycaster.ray.intersectPlane(aimPlane, aim)
+    // Zielpunkt aus der Mausposition (bei Touch setzt ihn updatePlayer)
+    if (!touchAim) {
+      raycaster.setFromCamera(pointer, camera)
+      raycaster.ray.intersectPlane(aimPlane, aim)
+    }
 
     const blink = !p.dead && p.invuln > 0 && Math.sin(time * 45) > 0.3
     hero.animate({ x: p.x, z: p.z, yaw: p.yaw, phase: p.phase, moving: p.moving, recoil: p.recoil, hurt: p.hurt, time, dead: p.dead, blink })
@@ -2469,7 +2531,7 @@ export function createGame(canvas, { onHud } = {}) {
     fx.drawBlobs(state.blobs, time)
     fx.drawOrbs(state.orbs, time)
     fx.update(dt, camera)
-    arena.update(time)
+    arena.update(time, state.player.x, state.player.z)
 
     for (const obj of dyn.values()) {
       obj.pop = Math.max(0, obj.pop - dt * 6)
@@ -2685,6 +2747,23 @@ export function createGame(canvas, { onHud } = {}) {
     // Zeiger in normierten Koordinaten (-1..1)
     setPointer(x, y) {
       pointer.set(x, y)
+      touchAim = false
+    },
+    // Bewegungs-Stick: x nach rechts, y nach unten, Länge 0..1 (null = losgelassen)
+    setMove(x, y) {
+      moveStick.active = x != null
+      moveStick.x = x ?? 0
+      moveStick.z = y ?? 0
+    },
+    // Ziel-Stick: Richtung in Bildschirmkoordinaten (null = losgelassen, Richtung bleibt)
+    setAimStick(x, y) {
+      touchAim = true
+      aimStick.active = x != null
+      if (x != null && (x || y)) {
+        const l = Math.hypot(x, y)
+        aimStick.x = x / l
+        aimStick.z = y / l
+      }
     },
     setFiring(value) {
       firing = value && !state.choice && !state.paused && state.phase !== 'select'
@@ -2709,6 +2788,7 @@ export function createGame(canvas, { onHud } = {}) {
     pause() {
       keys.clear()
       firing = false
+      moveStick.active = aimStick.active = false
       if (state.phase !== 'over' && state.phase !== 'select' && !state.paused && !state.choice) {
         state.paused = true
         emitHud()
@@ -2743,6 +2823,21 @@ export function createGame(canvas, { onHud } = {}) {
         const result = applyCard(build, { kind, id })
         refreshStats()
         if (result.soulHearts) grantSoul(result.soulHearts)
+      },
+      // Zielpunkt direkt in Weltkoordinaten (für Bots, wenn nicht gerendert wird)
+      aimAt(x, z) {
+        aim.set(x, GUN_HEIGHT, z)
+      },
+      // Render-Schleife anhalten, nur noch step() treibt das Spiel (Simulationen)
+      halt() {
+        cancelAnimationFrame(frame)
+      },
+      // Effekte verwerfen, die ohne Rendern nie ablaufen würden
+      clearFx() {
+        fx.clear()
+      },
+      get firing() {
+        return firing
       },
     },
     destroy() {

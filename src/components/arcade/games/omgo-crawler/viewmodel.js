@@ -13,6 +13,9 @@
 //     linke Hand schiebt eine neue Patrone ein, Läufe schnappen zu
 //   • Nagler: Laufgruppe dreht hoch, feines Rütteln beim Dauerfeuer
 //   • Waffenwechsel: alte Waffe sinkt weg, neue hebt sich
+//   • Deckung: Waffe quer vor den Körper (Einhänder: linke Hand stützt den Stiel); Block-Treffer drücken sie als
+//     schwere Feder zum Gesicht und in Schlagrichtung, die Parade schlägt blitzschnell nach außen, ein Deckungsbruch
+//     schleudert sie nach unten weg, ungedeckte Treffer lassen sie zucken (defend)
 // Blut färbt die Schlagfläche der Nahkampfwaffe nach und nach ein (Modell wird neu gemesht).
 import * as THREE from 'three'
 import { meshVoxels, bounds } from './voxels.js'
@@ -84,10 +87,26 @@ function orient(h, e, edgeX, out = new THREE.Quaternion()) {
   _om.makeBasis(_ox, _oy, _oz)
   return out.setFromRotationMatrix(_om)
 }
+// Deckung (rechte Maustaste): Waffe quer vor dem Körper, Kopf oben links, Schneide zum Gegner.
+// Einhänder: linke Hand stützt den Stiel unter dem Kopf. Zweihänder: beide Hände weit auseinander am Stiel.
+export const GUARD_POSES = {
+  one: { pos: [0.22, -0.15, -0.52], h: [-0.68, 0.68, -0.25], e: [0.05, 0.25, -1] },
+  two: { pos: [0.3, -0.19, -0.5], h: [-0.85, 0.48, -0.2], e: [0, 0.3, -1] },
+}
+// Parade: Zielpose des Konterschwungs – die Klinge steht aufrecht auf der Seite des Angriffs, Schneide nach außen
+// (left: Hieb kommt von links, right: von rechts, up: Überkopf → Waffe quer nach oben gestoßen)
+export const PARRY_POSES = {
+  left: { pos: [0.08, -0.2, -0.56], h: [-0.5, 0.55, -0.67], e: [-0.85, -0.1, 0.5] },
+  right: { pos: [0.3, -0.2, -0.56], h: [0.4, 0.55, -0.73], e: [0.85, -0.1, 0.5] },
+  up: { pos: [0.18, -0.02, -0.62], h: [-0.9, 0.3, -0.3], e: [0, 1, -0.3] },
+}
+
 /** Posen (pos + Quaternion) für eine Waffe vorberechnen */
 function buildPoseSet(edgeX) {
   const rest = { pos: new THREE.Vector3(...MELEE_REST.slice(0, 3)), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(...MELEE_REST.slice(3))) }
   const set = { rest }
+  for (const [k, p] of Object.entries(GUARD_POSES)) set[`guard_${k}`] = { pos: new THREE.Vector3(...p.pos), q: orient(p.h, p.e, edgeX) }
+  for (const [k, p] of Object.entries(PARRY_POSES)) set[`parry_${k}`] = { pos: new THREE.Vector3(...p.pos), q: orient(p.h, p.e, edgeX) }
   for (const [atk, keys] of Object.entries(MELEE_POSES)) {
     set[atk] = {}
     for (const [k, p] of Object.entries(keys)) set[atk][k] = { pos: new THREE.Vector3(...p.pos), q: orient(p.h, p.e, edgeX) }
@@ -108,6 +127,7 @@ export const strikeCurve = (t) => {
   return t < 0.7 ? 0.8 * (t / 0.7) ** 1.7 : 0.8 + 0.2 * (1 - (1 - (t - 0.7) / 0.3) ** 2)
 }
 const smooth = (t) => t * t * (3 - 2 * t)
+const WIND_APEX = 0.78 // Anteil des Ausholens bis zum Scheitel; der Rest ist das Halten oben
 const easeOutBack = (t, k = 1.4) => 1 + (k + 1) * (t - 1) ** 3 + k * (t - 1) ** 2
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
 
@@ -400,6 +420,7 @@ export function createViewmodel(mats) {
   const IDLE = { phase: 'idle' }
   let poseSet = buildPoseSet(false)
   const poseCur = { pos: poseSet.rest.pos.clone(), q: poseSet.rest.q.clone() }
+  const poseOut = { pos: poseCur.pos.clone(), q: poseCur.q.clone() } // sichtbare Lage (inkl. Deckung)
   const poseFrom = { pos: poseCur.pos.clone(), q: poseCur.q.clone() }
   const poseFrom2 = { pos: poseCur.pos.clone(), q: poseCur.q.clone() }
   let recoverCaptured = false
@@ -422,6 +443,13 @@ export function createViewmodel(mats) {
   let ejected = 0
   const sway = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 }, roll: { x: 0, v: 0 } }
   const recoil = { z: { x: 0, v: 0 }, rx: { x: 0, v: 0 }, y: { x: 0, v: 0 } }
+  // Abwehr: Deckung heben (guardK 0…1), Wucht eingehender Treffer als schwere Feder auf Lage und Drehung,
+  // Parade als eigener Konterschwung (läuft in Echtzeit, damit der Ausschlag im Hitstop steht)
+  let guardK = 0
+  const defense = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 }, z: { x: 0, v: 0 }, roll: { x: 0, v: 0 }, pitch: { x: 0, v: 0 } }
+  const parry = { t: -1, side: 0 }
+  const PARRY_SNAP = 0.06
+  const PARRY_DUR = 0.36
   let fold = 0
   let carryWeight = 0
   let flashT = 0
@@ -433,8 +461,50 @@ export function createViewmodel(mats) {
   weapons.melee.root.visible = true
 
   function resetMotion() {
-    fold = carryWeight = shakeT = flashT = spinSpeed = 0
-    for (const state of [...Object.values(sway), ...Object.values(recoil)]) state.x = state.v = 0
+    fold = carryWeight = shakeT = flashT = spinSpeed = guardK = 0
+    parry.t = -1
+    for (const state of [...Object.values(sway), ...Object.values(recoil), ...Object.values(defense)]) state.x = state.v = 0
+  }
+
+  /**
+   * Abwehr-Animation auslösen.
+   *   block  Schlag prallt auf die Deckung: Waffe wird zum Gesicht und in Schlagrichtung gedrückt, Arme federn zurück
+   *   parry  Konterschwung schlägt den Angriff weg (Richtung entgegen side, bei side 0 nach oben)
+   *   break  Deckung gebrochen: Waffe fliegt nach unten außen weg
+   *   hit    ungedeckter Treffer: Waffe zuckt weg vom Einschlag
+   * side: aus welcher Richtung die Wucht schiebt (+1 = nach rechts, −1 = nach links, 0 = von oben/vorn), weight ≈ 0,5…2
+   */
+  function defend(kind, { side = 0, weight = 1 } = {}) {
+    const D = defense
+    const w = weight
+    joltSide = side || 1
+    if (kind === 'block') {
+      D.z.v += 2.6 * w
+      D.y.v -= (side ? 0.9 : 2.2) * w
+      D.x.v += side * 1.5 * w
+      D.roll.v += side * 5.5 * w
+      D.pitch.v += (side ? 2.5 : -4.5) * w
+      shakeT = Math.max(shakeT, 0.12 + 0.06 * w)
+    } else if (kind === 'parry') {
+      parry.t = 0
+      parry.side = side
+      shakeT = Math.max(shakeT, 0.1)
+    } else if (kind === 'break') {
+      const s = side || 1
+      D.z.v += 2.2
+      D.y.v -= 5.5
+      D.x.v += s * 2.6
+      D.roll.v += s * 13
+      D.pitch.v -= 8
+      shakeT = 0.3
+    } else {
+      D.z.v += 1.4 * w
+      D.y.v -= 1.8 * w
+      D.x.v -= side * 1.3 * w
+      D.roll.v -= side * 4.5 * w
+      D.pitch.v += 2.2 * w
+      shakeT = Math.max(shakeT, 0.1 + 0.05 * w)
+    }
   }
 
   function setWeapon(id) {
@@ -485,9 +555,22 @@ export function createViewmodel(mats) {
     recoil.y.v -= 0.5 * weight
   }
 
-  function update(dt, { lookDX = 0, lookDY = 0, firing = false, sprint = 0, slide = 0, stride = 0, gait = 0, tuck = 0, melee = null, lead = null }) {
+  function update(dt, { lookDX = 0, lookDY = 0, firing = false, sprint = 0, slide = 0, stride = 0, gait = 0, tuck = 0, melee = null, lead = null, guard = false, realDt = dt }) {
     if (dt <= 0) return
     time += dt
+    // Deckung hoch: schnell (Reflex), runter etwas langsamer; Parade läuft in Echtzeit weiter
+    guardK = THREE.MathUtils.damp(guardK, guard && current === 'melee' && !pending ? 1 : 0, guard ? 20 : 11, dt)
+    if (parry.t >= 0) {
+      parry.t += realDt
+      if (parry.t > PARRY_DUR) parry.t = -1
+    }
+    for (const s of Object.values(defense)) {
+      const rate = 12
+      const impulse = s.v + rate * s.x
+      const decay = Math.exp(-rate * dt)
+      s.v = (s.v - rate * impulse * dt) * decay
+      s.x = (s.x + impulse * dt) * decay
+    }
     // Brustkamera hängt hinter dem Ziel: Arme und Waffe zeigen schon dorthin (Schultern bleiben am Körper)
     rig.rotation.set(lead?.pitch ?? 0, lead?.yaw ?? 0, 0)
     // Wechsel
@@ -532,8 +615,9 @@ export function createViewmodel(mats) {
       const m = melee ?? IDLE
       const key = `${m.phase}|${m.attack}|${m.serial}`
       if (key !== lastMeleeKey) {
-        poseFrom.pos.copy(poseCur.pos)
-        poseFrom.q.copy(poseCur.q)
+        // neuer Abschnitt startet an der sichtbaren Lage (auch aus der Deckung heraus)
+        poseFrom.pos.copy(poseOut.pos)
+        poseFrom.q.copy(poseOut.q)
         recoverCaptured = false
         lastMeleeKey = key
       }
@@ -544,7 +628,14 @@ export function createViewmodel(mats) {
         poseCur.q.slerpQuaternions(a.q, b.q, Math.min(1.25, k))
       }
       if (m.phase === 'windup') {
-        blend(poseFrom, PS.windup, easeOutBack(t, 1.25))
+        // bis zum Scheitel ausholen, dort kurz halten und noch ein wenig weiter spannen – dann erst der Schlag
+        blend(poseFrom, PS.windup, easeOutBack(Math.min(1, t / WIND_APEX), 1.25))
+        if (t > WIND_APEX) {
+          const h = smooth((t - WIND_APEX) / (1 - WIND_APEX))
+          poseCur.pos.y += 0.012 * h
+          poseCur.pos.z += 0.018 * h
+          poseCur.q.premultiply(tmpQ.setFromAxisAngle(AXIS_X, 0.07 * h))
+        }
       } else if (m.phase === 'charge') {
         // Anspannung: noch weiter zurück (Kopf kippt nach hinten), Griff zittert
         const c = m.charge ?? 0
@@ -581,14 +672,35 @@ export function createViewmodel(mats) {
         poseCur.q.slerp(poseSet.rest.q, k)
       }
       meleeActive = m.phase !== 'idle'
+      // Deckung über die Schlag-/Ruhepose legen
+      const g = smooth(guardK)
+      const GP = w.twoHanded ? poseSet.guard_two : poseSet.guard_one
+      poseOut.pos.lerpVectors(poseCur.pos, GP.pos, g)
+      poseOut.q.slerpQuaternions(poseCur.q, GP.q, g)
+      // Einhänder: linke Hand gleitet beim Heben den Stiel hinauf und stützt ihn unter dem Kopf
+      if (!w.twoHanded) {
+        w.hand2.visible = g > 0.2
+        w.hand2.position.set(0, 0.07 + (0.28 + 0.3 * g) * w.length, 0.03)
+      }
+      // Parade: blitzschnell (mit Überschwingen) in die Konterpose, dann schwer zurück
+      if (parry.t >= 0) {
+        const t = parry.t
+        const k = t < PARRY_SNAP ? easeOutBack(t / PARRY_SNAP, 1.6) : 1 - easeInOut(Math.min(1, (t - PARRY_SNAP) / (PARRY_DUR - PARRY_SNAP)))
+        // Hieb von links (schiebt nach rechts, side +1) wird nach links weggeschlagen
+        const PP = parry.side > 0 ? poseSet.parry_left : parry.side < 0 ? poseSet.parry_right : poseSet.parry_up
+        poseOut.pos.lerp(PP.pos, k)
+        poseOut.q.slerp(PP.q, Math.min(1.2, k))
+        // Einhänder schlagen einhändig: die Stützhand lässt los (sonst zieht ihre Armlänge die Waffe zum Körper)
+        if (!w.twoHanded && k > 0.15) w.hand2.visible = false
+      }
       // Zweihänder werden mittiger vor dem Körper geführt
       const center = w.twoHanded ? -0.09 : 0
-      w.root.position.set(poseCur.pos.x + center + bobX + sway.x.x + shake, poseCur.pos.y - bobY + sway.y.x - lower * 0.6 - recoil.y.x * 0.3, poseCur.pos.z + recoil.z.x * 0.5)
-      w.root.quaternion.copy(poseCur.q)
+      w.root.position.set(poseOut.pos.x + center + bobX + sway.x.x + shake, poseOut.pos.y - bobY + sway.y.x - lower * 0.6 - recoil.y.x * 0.3, poseOut.pos.z + recoil.z.x * 0.5)
+      w.root.quaternion.copy(poseOut.q)
       w.root.rotation.x += sway.y.x * 2 + recoil.rx.x * 0.6
       w.root.rotation.y += sway.x.x * 2
       w.root.rotation.z += sway.roll.x
-      trailOn = !!m.trail
+      trailOn = !!m.trail || (parry.t >= 0 && parry.t < 0.24)
     } else if (current === 'shotgun') {
       // Nachladen: 0–0.25 abkippen + Hülse raus, 0.25–0.7 Patrone rein, 0.7–1 zuschnappen
       let tilt = 0
@@ -652,6 +764,12 @@ export function createViewmodel(mats) {
     w.root.rotation.x += carry * ((axe ? 0.25 : 0.94) + 0.055 * step) + fold * (axe ? 0.5 : 1.1)
     w.root.rotation.y -= carry * 0.19 + fold * 0.18
     w.root.rotation.z += slide * 0.28 + carry * (-0.19 + 0.05 * step) - fold * (axe ? 0.4 : 0.31) + bobX * 2
+    // Wucht eingehender Treffer (Kameraraum, Drehpunkt = Griff)
+    w.root.position.x += defense.x.x
+    w.root.position.y += defense.y.x
+    w.root.position.z += defense.z.x
+    w.root.quaternion.premultiply(tmpQ.setFromAxisAngle(AXIS_Z, defense.roll.x))
+    w.root.quaternion.premultiply(tmpQ.setFromAxisAngle(AXIS_X, defense.pitch.x))
     if (reload >= 1) reload = -1
     updateRig()
     updateTrail(dt)
@@ -736,12 +854,16 @@ export function createViewmodel(mats) {
     startReload,
     fire,
     impact,
+    defend,
     update,
     setLight,
     prepareEnv,
     resetMotion,
     setMeleeBlood: (l) => weapons.melee.setBlood(l),
-    tune: { REST, MELEE_POSES, MELEE_REST, weapons },
+    tune: { REST, MELEE_POSES, MELEE_REST, GUARD_POSES, PARRY_POSES, weapons },
+    get guardK() {
+      return guardK
+    },
     get current() {
       return current
     },

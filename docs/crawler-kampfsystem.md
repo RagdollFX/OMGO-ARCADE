@@ -1,12 +1,12 @@
 # OMGO CRAWLER – Kampfsystem im Souls-Stil (Plan)
 
-Stand: 29.11.2026 · Status: **umgesetzt**
+Stand: 01.12.2026 · Status: **umgesetzt**
 
 | Datei | Inhalt |
 | --- | --- |
-| [combat.js](../src/components/arcade/games/omgo-crawler/combat.js) | alle Kampfwerte (`COMBAT`, `POSTURE`), Angriffskatalog (`ATTACKS`), Muster (`PATTERNS`, `nextAttack`), `resolveHit`, Ausdauer, Haltung – Node-testbar |
-| [engine.js](../src/components/arcade/games/omgo-crawler/engine.js) | Ausweichen, Block/Parade, Blutphiole, Gegner-KI mit Angriffsablauf, Haltung, Todesstoß, Funken, Spielanalyse |
-| [enemies.js](../src/components/arcade/games/omgo-crawler/enemies.js) | Posen je Angriffsart (seitlich, links, Überkopf, Stampfer, Sprung/Ansturm, Wurf, Spucken, Wutschrei) |
+| [combat.js](../src/components/arcade/games/omgo-crawler/combat.js) | alle Kampfwerte (`COMBAT`, `POSTURE`), Gegnerdeckung (`GUARD`, `GUARD_RULES`, Abschnitt 8), Angriffskatalog (`ATTACKS`), Angriffswahl (`AI`, `chooseAttack`), verzögerte Schläge (`DELAY`), Eingabepuffer, `resolveHit`, Ausdauer, Haltung – Node-testbar |
+| [engine.js](../src/components/arcade/games/omgo-crawler/engine.js) | Ausweichen, Block/Parade, Blutphiole, Gegner-KI mit Angriffsablauf, Gegnerdeckung, Klingen treffen, Haltung, Todesstoß, Funken, Spielanalyse |
+| [enemies.js](../src/components/arcade/games/omgo-crawler/enemies.js) | Posen je Angriffsart (seitlich, links, Überkopf, Stampfer, Sprung/Ansturm, Wurf, Spucken, Wutschrei), Deckungspose, Waffe und Schild an den Armen |
 | [bodyrig.js](../src/components/arcade/games/omgo-crawler/bodyrig.js) | unsichtbarer Körper des Spielers: Kopfbewegung beim Gehen/Rennen (Abschnitt 6) |
 | [tests/crawler/combat.test.mjs](../tests/crawler/combat.test.mjs), [bodyrig.test.mjs](../tests/crawler/bodyrig.test.mjs) | Fenster, Muster, Haltung, Ausdauer, Kopfbewegung |
 
@@ -108,12 +108,35 @@ unterbrechen. Ist die Leiste leer, taumelt er und ist **offen für einen Todesst
 - Haltung gebrochen: 2,2 s Taumeln. Der nächste Nahkampftreffer ist ein **Todesstoß** (×3 Schaden, Kopf ab oder
   zerplatzen, passend zum Gore-System).
 
-### 3.3 Feste Angriffsmuster
+### 3.3 Angriffe und Angriffswahl
 
 Jeder Angriff hat drei Phasen (wie in der DS3-Analyse): **Ausholen** (Gegner dreht sich noch zum Spieler, im
 letzten Drittel nicht mehr, deshalb funktioniert seitliches Ausweichen), **Treffer** (Hitbox als Kegel mit
-Reichweite) und **Erholung** (das Bestrafungsfenster). Gegner wählen nicht zufällig, sondern folgen einer festen
-Reihenfolge, abhängig vom Abstand. So kann man die Muster lernen.
+Reichweite) und **Erholung** (das Bestrafungsfenster).
+
+**Angriffswahl per Bewertung** (`combat.js` `AI`, `chooseAttack`, alle Gegnertypen): Jeder passende Angriff bekommt
+eine Punktzahl aus Grundgewicht, Abstand (am liebsten mitten im eigenen Bereich), Abklingzeit, Phase und
+Wiederholung (derselbe Angriff ×0,35, dreimal hintereinander ×0,12). Zuschläge: **Strafangriffe ×3**, wenn der
+Spieler wehrlos ist (trinkt, taumelt, Ausdauer unter 15, Schlag ins Leere), **Deckungsbrecher ×4** gegen
+Dauerblocken (ab 1,2 s), **Rundumschläge ×2**, wenn der Spieler seitlich steht. Gewählt wird zufällig gewichtet
+unter den besten drei. Die „Muster“ in den Tabellen unten sind die frühere feste Reihenfolge, nur noch als grobe
+Orientierung, welche Angriffe ein Gegner hat.
+
+**Scheitel halten:** Jedes Ausholen erreicht seinen höchsten Punkt kurz vor dem Treffer (immer vor dem
+Parier-Fenster) und hält ihn bis zum Schlag. Nach dem letzten Treffer bleibt der Durchschwung kurz stehen: Jetzt
+bist du dran.
+
+**Verzögerte Schläge** (`DELAY`, `planDelay`): Manchmal hängt ein Gegner am Scheitel und dreht sich weiter zum
+Spieler. Das Halten beginnt etwa 0,4 s vor dem Treffer mit erhobener Waffe – früh genug, dass man es sieht, bevor
+man im Takt pariert. Das goldene Aufglühen und der Zeitring kommen erst nach dem Loslassen; wer während des Haltens
+pariert, ist zu früh. (Simulator: zuerst lag das Halten nur 0,2 s vor dem Treffer, dann traf ein verzögerter Schlag
+65 % der Spieler, auch wer das Halten bemerkte. Mit 0,4 s: 42 %, Veteranen 30 %, Profis 20 %.)
+Die Chance steigt mit den Wunden: Ghul 15 → 40 % (0,2–0,45 s), Spucker 12 → 30 %, Brutalo 20 → 50 % (0,25–0,6 s),
+Schlächter 20 → 55 % (+10 % in Phase 2, 0,3–0,7 s). Nie bei Gegenwehr, Geschossen, Sprungbiss und Ansturm.
+
+**Eingabepuffer** (`COMBAT.buffer` = 0,35 s): Ein zu früh gedrückter Schlag oder ein zu früh gedrücktes Ausweichen
+wird ausgeführt, sobald es geht. Ein Schlag darf das Ende einer Ausweichrolle abbrechen (nach der
+Unverwundbarkeit).
 
 Markierungen: **P** parierbar · **B** blockbar · **U** unblockbar (rotes Aufglühen + eigener Ton, nur Ausweichen hilft)
 
@@ -282,3 +305,48 @@ Ziel-Leiste.
   0,9 s bis zum Treffer zusammen. Im Parier-Fenster leuchtet er **golden** mit einer Raute in der Mitte, die Augen
   des Gegners blitzen golden auf. **Rot** mit „AUSWEICHEN“ bei unblockbaren Angriffen, **weiß** bei nur blockbaren
   (Spucke, Ansturm). Ein Pfeil zeigt die Richtung des Angreifers.
+
+## 8. Gegner mit Waffen und Deckung, Schläge binden (nach Tiefenbund)
+
+Vorbild ist der Schwertkampf aus Tiefenbund-Web (`README.md`, Abschnitt „Schwertkampf“). Übernommen ist die feste,
+sichtbare Rechnung mit Deckungspunkten. Nicht übernommen ist, dass Gegner selbst perfekt blocken und kontern: Das
+waren dort die verdeckten Uhren hinter „manchmal blocken sie alles“.
+
+**Waffen** (`models/characters.js`): Ghul mit rostiger Klinge, Spucker mit Knochenmesser, Brutalo mit Nagelkeule und
+Bretterschild am linken Arm, Schlächter mit Hackbeil. Die Waffe fällt mit dem Arm ab.
+
+**Deckung der Gegner** (`combat.js` `GUARD`, `GUARD_RULES`, `enemyGuards`):
+
+| | Wert |
+| --- | --- |
+| Deckungspunkte | Ghul 2, Spucker 1, Brutalo 3, Schlächter 5, Elite +2 |
+| Kosten je geblocktem Schlag | leicht 1, Wuchtschlag 2, Waffe ab 1,4 Gewicht +1 (Morgenstern, Vorschlaghammer, Zweihänder, Henkersaxt) |
+| Geblockt wird | alles, was von vorn (±63°) kommt, solange die Deckung oben ist |
+| Offen (Deckung unten) | während ihres eigenen Angriffs, 0,8 s nach deiner Parade, 0,5 s nach einer Kette, die dich nicht getroffen hat, von der Seite und von hinten, beim Taumeln, kriechend, ohne Arme, solange sie dich nicht bemerkt haben |
+| Antwort | 0,3 s nach einem Block greifen sie an, egal was du tust |
+| Nicht in deinen Hieb hinein | solange deine Waffe ausholt oder fliegt, halten sie Deckung statt anzugreifen. Ihr Moment ist deine Erholung |
+| Vorrang | Holt ein Gegner zuerst aus, treffen sich die Klingen: Dein Schlag prallt ab („KLINGEN TREFFEN“), seiner kommt weiter, du kannst sofort blocken |
+| Gebrochen (0 Punkte) | 1,6 s Taumeln (Elite und Boss 1,0 s), die Hälfte des brechenden Schlags kommt durch, der nächste Treffer ist kritisch (×1,5), du bekommst 30 Ausdauer zurück. Danach ist die Deckung wieder voll |
+| Erholung | erst 3 s nach dem letzten Block, dann ein Punkt alle 2 s (unter halbem Leben alle 4 s). Drei schnelle Schläge brechen den Brutalo, drei langsame nie |
+| Anzeige | Rauten unter dem Leben (Ziel unter dem Fadenkreuz, Elite- und Bossleiste), gedimmt, solange die Deckung unten ist |
+
+Schusswaffen werden nicht geblockt. Haltung (Abschnitt 3.2) gibt es weiter: Sie sinkt durch Treffer in offenen
+Momenten und durch Paraden.
+
+**Unblockbare Hiebe für alle:** Neu sind der **Reißhieb** des Ghuls (über Kopf, 0,95 s Ausholen) und der
+**Säureklumpen** des Spuckers (langsames Geschoss). Beide sind rot markiert, nur Ausweichen hilft. Die Angriffswahl
+zählt zwei geblockte Treffer in Folge wie Dauerblocken (`AI.rules.blocked`): Dann kommen Deckungsbrecher.
+
+**Ein Schlag bindet** (`COMBAT.commit`): Nach einem Treffer oder Block kannst du erst ab 60 % der Erholung blocken
+und ab 35 % ausweichen. Nach einem Schlag ins Leere dauert die Erholung 1,35-mal so lang, Blocken geht erst danach
+und Ausweichen ab 60 %. Ein Schlag lässt sich nur noch in den ersten 25 % des Ausholens per Ausweichen abbrechen
+(vorher 40 %). Vorher hob man die Deckung sofort nach dem eigenen Schlag, ein falsch getimter Angriff kostete nichts.
+
+**Blocken ist teurer:** Der Block fängt 50 % ab (Zweihänder 65 %, vorher 65/80 %) und kostet 1,25 × Schaden an
+Ausdauer (Zweihänder 0,95, vorher 1,0/0,75). Mit erhobener Deckung läuft man mit 40 % Tempo (vorher 50 %).
+
+**Weglaufen ersetzt kein Ausweichen** (`COMBAT.move`, `COMBAT.enemyTrack`): Rückwärts läuft man mit 68 %,
+seitwärts mit 85 % des Tempos. Nahkampfhiebe drehen bis 0,16 s vor dem (letzten) Treffer nach (vorher endete das
+Nachdrehen teils 0,25–0,5 s davor), schneller (10 statt 6 rad/s). Weicht der Spieler zurück, rücken die Gegner
+beim Ausholen bis zu 1,7-mal so weit nach. Sprungbiss, Ansturm und Geschosse behalten ihre feste Richtung: Dort
+ist seitliches Ausweichen die Antwort.

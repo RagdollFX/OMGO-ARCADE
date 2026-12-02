@@ -22,7 +22,7 @@ import { computeStats, unlockedItems } from './items.js'
 import { createItemSystem } from './itemsys.js'
 import { createRunLog, enemySource } from './telemetry.js'
 import { createBodyRig } from './bodyrig.js'
-import { ATTACKS, attackPose, buildAttack, COMBAT, interrupts, isParryable, isUnblockable, nextAttack, PATTERNS, postureDamage, postureFor, regenStamina, resolveHit, swingCost } from './combat.js'
+import { advanceAttack, ATTACKS, attackPose, buildAttack, chooseAttack, COMBAT, createInputBuffer, enemyGuards, GUARD_RULES, guardCost, guardMax, interrupts, isParryable, isUnblockable, PATTERNS, planDelay, postureDamage, postureFor, regenGuard, regenStamina, resolveHit, swingCost } from './combat.js'
 
 const MAX_CORPSES = 26
 const CRATE_TYPES = new Set(['health', 'shells', 'nails', 'nailgun'])
@@ -365,6 +365,12 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     e.lastHurtT = -99
     e.broken = false
     e.pat = { idx: 0, cool: {}, phase2: false }
+    // Deckung in Punkten (combat.js GUARD): blockt Schläge von vorn, solange sie oben ist
+    e.guardMax = e.guard = e.guardAfter = guardMax(s.type, !!e.elite)
+    e.guardBlockT = -99
+    e.openUntil = -99
+    e.blockedStreak = 0
+    e.answerAt = null
     e.atk = null
     e.lull = 0.4 + Math.random() * 0.6
     enemies.push(e)
@@ -778,12 +784,31 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     melee.serial++
   }
 
-  function canAct() {
-    return player.stunT <= 0 && player.drinkT < 0 && !(player.dodgeT >= 0 && player.dodgeT < COMBAT.dodge.duration) && !guard.active
+  /** afterIFrames: Schläge dürfen das Ende einer Ausweichrolle abbrechen (nach der Unverwundbarkeit) */
+  function canAct(afterIFrames = false) {
+    return player.stunT <= 0 && player.drinkT < 0 && !(player.dodgeT >= 0 && player.dodgeT < (afterIFrames ? COMBAT.dodge.iEnd : COMBAT.dodge.duration)) && !guard.active
+  }
+
+  // Eingabepuffer: zu früh gedrückte Schläge und Ausweichrollen gehen nicht verloren (COMBAT.buffer)
+  const inputBuf = createInputBuffer()
+  const attackReady = () => mode === 'play' && currentWeapon().melee && !viewmodel.switching && canAct(true) && player.stamina > 0 && (melee.phase === 'idle' || (melee.phase === 'recover' && melee.t / melee.dur > 0.3))
+  // Ein Schlag bindet: in der Erholung erst nach einem Anteil wieder ausweichen/blocken (nach einem Fehlschlag später)
+  const recoverFree = (kind) => melee.phase !== 'recover' || melee.clashed || melee.t / melee.dur >= (melee.connected ? COMBAT.commit[kind] : COMBAT.commit[kind === 'guard' ? 'whiffGuard' : 'whiffDodge'])
+  const dodgeReady = () =>
+    mode === 'play' && slideTime <= 0 && player.stunT <= 0 && player.stamina > 0 && !(player.dodgeT >= 0 && player.dodgeT < COMBAT.dodge.duration) && melee.phase !== 'strike' && melee.phase !== 'charge' && !(melee.phase === 'windup' && melee.t / melee.dur > COMBAT.cancelWindup) && recoverFree('dodge')
+  function updateInputBuffer() {
+    const intent = inputBuf.peek(time)
+    if (intent === 'dodge' && dodgeReady()) {
+      inputBuf.clear()
+      dodge()
+    } else if (intent === 'attack' && attackReady()) {
+      inputBuf.clear()
+      startAttack()
+    }
   }
 
   function startAttack() {
-    if (!canAct() || player.stamina <= 0) {
+    if (!canAct(true) || player.stamina <= 0) {
       melee.queued = false
       return
     }
@@ -792,6 +817,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     melee.power = false
     melee.charge = 0
     melee.queued = false
+    melee.swingStart = time
+    melee.clashed = false
     setPhase('windup')
   }
 
@@ -799,9 +826,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (mode !== 'play' || !currentWeapon().melee || viewmodel.switching) return
     melee.held = true
     melee.heldT = 0
-    if (melee.phase === 'idle') startAttack()
-    else if (melee.phase === 'recover' && melee.t / melee.dur > 0.3) startAttack()
-    else melee.queued = true
+    if (attackReady()) {
+      inputBuf.clear()
+      startAttack()
+    } else inputBuf.push('attack', time)
   }
 
   function meleeRelease() {
@@ -873,10 +901,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       if (p >= 1) {
         items.onStrikeEnd(melee.power, meleeWeapon().kind, meleeWeapon().range)
         if (!melee.connected) whiff()
-        setPhase('recover', phaseTime('recover') * (melee.connected ? 1 : 1.2) * (melee.power ? 1.25 : 1))
+        setPhase('recover', phaseTime('recover') * (melee.connected ? 1 : COMBAT.commit.whiff) * (melee.power ? 1.25 : 1))
       }
     } else if (melee.phase === 'recover') {
-      if (melee.queued && p > 0.3) return startAttack()
       if (p >= 1) {
         melee.phase = 'idle'
         melee.serial++
@@ -919,13 +946,36 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         if (!target || melee.hits.has(target)) continue
         if (ud.enemy && melee.hitCount >= w.cleave) continue
         melee.hits.add(target)
+        // Gegner mit Waffe: Klingen treffen (er holte zuerst aus) oder Block in die Deckung
+        if (ud.enemy?.alive) {
+          const e = ud.enemy
+          if (clashes(e)) {
+            melee.hitCount++
+            onClash(e, hit)
+            break
+          }
+          if (guardsNow(e)) {
+            melee.hitCount++
+            if (!onMeleeBlocked(e, hit, dir, w)) continue
+            // Deckung gebrochen: die Hälfte des Schlags kommt durch
+            applyHit(hit, dir, w.damage * mult * GUARD_RULES.through, hitW, cutNormal)
+            onMeleeHit(hitW, e, hit, dir, !e.alive, w.damage * mult * GUARD_RULES.through)
+            continue
+          }
+        }
         const wasAlive = !!ud.enemy?.alive
-        applyHit(hit, dir, w.damage * mult, hitW, cutNormal)
+        let critMul = 1
+        if (ud.enemy?.critNext) {
+          ud.enemy.critNext = false
+          critMul = GUARD_RULES.crit
+          addFeed('KRITISCH', '#ffd84a')
+        }
+        applyHit(hit, dir, w.damage * mult * critMul, hitW, cutNormal)
         if (ud.enemy) {
           melee.hitCount++
           const killed = wasAlive && !ud.enemy.alive
-          onMeleeHit(hitW, ud.enemy, hit, dir, killed, w.damage * mult)
-          items.onMeleeHit(ud.enemy, { hit, dir, killed, w: hitW, dmg: w.damage * mult, cutNormal, power: melee.power, attack: melee.attack })
+          onMeleeHit(hitW, ud.enemy, hit, dir, killed, w.damage * mult * critMul)
+          items.onMeleeHit(ud.enemy, { hit, dir, killed, w: hitW, dmg: w.damage * mult * critMul, cutNormal, power: melee.power, attack: melee.attack })
         }
       }
     }
@@ -988,6 +1038,104 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       }
     }
     alert(9)
+  }
+
+  // ---------- Deckung der Gegner (combat.js GUARD) ----------
+  const intact = (e, ...names) => names.every((n) => e.parts[n] && !e.parts[n].severed)
+  function guardsNow(e) {
+    if (!e.guardMax) return false
+    const dx = player.x - e.x
+    const dz = player.z - e.z
+    const d = Math.hypot(dx, dz) || 1
+    return enemyGuards({
+      pips: e.guard,
+      aware: e.state !== 'idle',
+      broken: e.broken || e.fear > 0,
+      stunned: e.stun > 0,
+      attacking: !!e.atk,
+      crawling: legCount(e) < 2,
+      armed: intact(e, 'armUR', 'armLR') || (!!e.shield && intact(e, 'armUL', 'armLL')),
+      openUntil: e.openUntil,
+      now: time,
+      facingCos: (dx * Math.sin(e.yaw) + dz * Math.cos(e.yaw)) / d,
+    })
+  }
+
+  /**
+   * Vorrang: Holt der Gegner schon zu einem Nahkampfhieb aus, bevor du ausgeholt hast, treffen sich die Klingen. Dein
+   * Schlag prallt ab, seiner kommt weiter – du kannst sofort blocken. (Gegenwehr hat ohnehin Hyper-Armor.)
+   */
+  function clashes(e) {
+    const a = e.atk
+    if (!a || a.counter || a.lunge || a.hits.some((h) => h.projectile) || !intact(e, 'armUR', 'armLR')) return false
+    if (!(e.atkStartT < (melee.swingStart ?? -1))) return false
+    const next = a.hits.findIndex((h, i) => !e.atkDone.has(i) && e.atkT < h.t)
+    return next >= 0
+  }
+
+  function bounceBack(wt, side) {
+    hitstop = Math.max(hitstop, 0.07)
+    shake = Math.max(shake, 0.1 + 0.05 * wt)
+    camFx.pitch.v += 1.8 * wt
+    camFx.roll.v -= side * 2.2
+    camFx.fov.v -= 20
+    for (const k of Object.values(torso)) k.v = 0
+    torsoKick = { yaw: side * 1.6 * wt, roll: -side * 0.9, pitch: 1.2 * wt, fwd: -0.8 * wt, drop: -0.1, side: side * 0.2 }
+    viewmodel.impact(0.9 * wt, -side || 1)
+    jolt(0.3)
+  }
+
+  function onClash(e, hit) {
+    const w = meleeWeapon()
+    const side = meleeSide() || 1
+    audio.block(1.2)
+    audio.impact('blunt', 0.8, false)
+    sparksAt(hit.point, 16, 0xfff0c0)
+    bounceBack(w.weight, side)
+    addFeed('KLINGEN TREFFEN – SEIN HIEB KOMMT', '#ff9a4a')
+    runLog?.event('eguard', { type: e.type, result: 'clash' })
+    // dein Schlag ist verloren, aber die Deckung geht sofort hoch
+    melee.connected = true
+    melee.clashed = true
+    setPhase('recover', phaseTime('recover'))
+    melee.t = melee.dur * COMBAT.commit.guard
+  }
+
+  /** Schlag in die Deckung: kostet Punkte; true = Deckung gebrochen (Rest des Treffers wird angewandt) */
+  function onMeleeBlocked(e, hit, dir, w) {
+    const cost = guardCost({ power: melee.power, weight: w.weight })
+    e.guard = Math.max(0, e.guard - cost)
+    e.guardAfter = e.guard
+    e.guardBlockT = time
+    e.lastHurtT = time
+    const side = meleeSide() || 1
+    melee.connected = true
+    if (e.guard <= 0) {
+      const tough = !!(e.elite || e.def.boss)
+      cancelEnemyAttack(e)
+      e.stun = Math.max(e.stun ?? 0, tough ? GUARD_RULES.brokenTough : GUARD_RULES.broken)
+      e.guardBroken = true
+      e.critNext = true
+      e.answerAt = null
+      e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 2.2)
+      player.stamina = Math.min(COMBAT.stamina.max, player.stamina + GUARD_RULES.breath)
+      audio.guardBreak()
+      sparksAt(hit.point, 20, 0xffc070)
+      addFeed('DECKUNG GEBROCHEN – ZUSCHLAGEN', '#ffd84a')
+      runLog?.event('eguard', { type: e.type, result: 'break' })
+      return true
+    }
+    // geblockt: Waffe prallt ab, Funken, der Gegner antwortet gleich
+    audio.block(0.8 + 0.3 * w.weight)
+    sparksAt(hit.point, Math.round(8 + 5 * w.weight), 0xffd090)
+    bounceBack(w.weight * 0.8, side)
+    if (e.flinch?.armUR) e.flinch.armUR.x.v += 9
+    if (e.flinch?.armLL) e.flinch.armLL.x.v += 7
+    e.push = (e.push ?? new THREE.Vector3()).addScaledVector(tmpV.set(dir.x, 0, dir.z).normalize(), 0.5 + 0.3 * w.weight)
+    e.answerAt = time + GUARD_RULES.answer
+    addFeed(`GEBLOCKT ${'●'.repeat(Math.ceil(e.guard))}${'○'.repeat(Math.max(0, e.guardMax - Math.ceil(e.guard)))}`, '#c8c8c8')
+    runLog?.event('eguard', { type: e.type, result: 'block' })
+    return false
   }
 
   function whiff() {
@@ -1064,6 +1212,11 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         w = 7
         z = 0.72
       }
+    }
+    // Deckung: in die Knie, Gewicht leicht zurück
+    if (guard.active) {
+      T.drop += 0.035
+      T.fwd -= 0.04
     }
     if (hitstop > 0) {
       // eingeschlagen: der Körper steht still
@@ -1240,7 +1393,23 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
   })
 
   // ---------- Spieler ----------
-  function hurtPlayer(dmg, fromX, fromZ, attacker = null, source = null, { chip = false } = {}) {
+  /**
+   * Richtung der Wucht im Blickraum: side +1 = schiebt nach rechts, −1 = nach links, 0 = frontal/von oben.
+   * Seitliche Hiebe schieben in Schlagrichtung (style 'side' = rechter Arm des Gegners, kommt von links),
+   * alles andere drückt weg von der Quelle. front: 1 = genau von vorn, −1 = von hinten.
+   */
+  function hitDirection(fromX, fromZ, style = null) {
+    const dx = fromX - player.x
+    const dz = fromZ - player.z
+    const dl = Math.hypot(dx, dz)
+    if (dl < 1e-3) return { side: 0, front: 1, lateral: 0, dx: 0, dz: 0 }
+    const lateral = (dx * Math.cos(player.yaw) - dz * Math.sin(player.yaw)) / dl // + = Quelle rechts
+    const front = (-Math.sin(player.yaw) * dx - Math.cos(player.yaw) * dz) / dl
+    const side = style === 'side' ? 1 : style === 'left' ? -1 : Math.abs(lateral) < 0.35 ? 0 : -Math.sign(lateral)
+    return { side, front, lateral, dx: dx / dl, dz: dz / dl }
+  }
+
+  function hurtPlayer(dmg, fromX, fromZ, attacker = null, source = null, { chip = false, style = null } = {}) {
     if (mode !== 'play') return
     if (player.drinkT >= 0) {
       player.drinkT = -1
@@ -1257,11 +1426,34 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     player.hp = Math.max(0, player.hp - dmg)
     const k = chip ? 0.35 : 1
     hurtFlash = Math.min(1, hurtFlash + (0.5 + dmg / 40) * k)
-    camFx.roll.v += (Math.random() < 0.5 ? -1 : 1) * (3 + dmg * 0.15) * k
-    camFx.pitch.v += (2 + dmg * 0.1) * k
-    jolt((0.5 + dmg / 40) * k)
-    shake = Math.max(shake, 0.2 * k)
-    if (!chip) audio.hurt()
+    // Wucht: Kopf und Rumpf werden weg vom Einschlag gerissen, schwere Treffer frieren kurz ein und stoßen zurück
+    const d = hitDirection(fromX, fromZ, style)
+    const heavy = Math.min(2, 0.5 + dmg / 18) * k
+    const away = d.side || (Math.random() < 0.5 ? -1 : 1)
+    camFx.roll.v += -away * (5 + dmg * 0.35) * k
+    camFx.pitch.v += (3 + dmg * 0.22) * k * (0.4 + 0.6 * Math.max(0, d.front))
+    jolt((0.7 + dmg / 30) * k)
+    shake = Math.max(shake, (0.25 + dmg / 70) * k)
+    // Durchschlag durch die Deckung (chip): die Block-Reaktion in enemyHitsPlayer trägt Körper und Waffe
+    if (!chip) {
+      camFx.yaw.v += away * (3 + dmg * 0.2) * (1 - 0.6 * Math.max(0, d.front))
+      camFx.fov.v += 30 * heavy
+      torsoKick = {
+        yaw: away * 1.6 * heavy,
+        roll: -away * 1.1 * heavy,
+        pitch: 1.8 * heavy * Math.max(0.3, d.front),
+        fwd: -1.1 * heavy * Math.max(0.2, d.front),
+        drop: -0.35 * heavy,
+        side: away * 0.45 * heavy,
+      }
+      viewmodel.defend('hit', { side: away, weight: heavy })
+      impactFx = Math.min(1, impactFx + 0.25 + dmg / 60)
+      if (dmg >= 10) hitstop = Math.max(hitstop, Math.min(0.1, 0.03 + dmg * 0.002))
+      // Rückstoß weg von der Quelle (Rückstoß des Hitstuns kommt in enemyHitsPlayer dazu)
+      player.vx -= d.dx * (1.2 + dmg * 0.06)
+      player.vz -= d.dz * (1.2 + dmg * 0.06)
+      audio.hurt(dmg)
+    }
     const a = Math.atan2(fromX - player.x, fromZ - player.z)
     hurtDir = { angle: -(a - (player.yaw + Math.PI)), until: time + 0.8 }
     items.onHurt(dmg, attacker)
@@ -1318,7 +1510,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     sprinting = fz < 0 && (keys.has('ShiftLeft') || keys.has('ShiftRight')) && !firing && melee.phase === 'idle' && !viewmodel.reloading && slideTime <= 0 && canAct() && player.stamina > 0
     if (sprinting) spendStamina(COMBAT.stamina.sprint * dt)
     const combatMul = player.stunT > 0 ? 0.3 : guard.active ? COMBAT.block.move : player.drinkT >= 0 ? COMBAT.flask.move : 1
-    const speed = stats.move * (sprinting ? PLAYER.sprint : 1) * meleeMoveMul() * combatMul
+    // rückwärts und seitwärts langsamer (COMBAT.move): Laufen ersetzt kein Ausweichen
+    const dirMul = fz > 0.1 ? COMBAT.move.back : Math.abs(fx) > 0.5 && fz > -0.4 ? COMBAT.move.strafe : 1
+    const speed = stats.move * (sprinting ? PLAYER.sprint : 1) * meleeMoveMul() * combatMul * dirMul
     if (slideTime > 0) {
       slideTime = Math.max(0, slideTime - dt)
       const drag = Math.exp(-2.1 * dt)
@@ -1360,9 +1554,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
   // Ausweichen (Leertaste): Rolle in WASD-Richtung, ohne Richtung ein kurzer Schritt zurück. Unverwundbar im
   // Fenster COMBAT.dodge.iStart–iEnd. Ein Schlag lässt sich nur in den ersten 40 % des Ausholens abbrechen.
   function dodge() {
-    if (mode !== 'play' || slideTime > 0 || player.stunT > 0 || player.stamina <= 0) return
-    if (player.dodgeT >= 0 && player.dodgeT < COMBAT.dodge.duration) return
-    if (melee.phase === 'strike' || (melee.phase === 'windup' && melee.t / melee.dur > COMBAT.cancelWindup)) return
+    if (mode !== 'play') return
+    if (!dodgeReady()) return inputBuf.push('dodge', time)
+    inputBuf.clear()
     if (melee.phase !== 'idle') resetMelee()
     if (player.drinkT >= 0) player.drinkT = -1
     let [fx, fz] = inputDir()
@@ -1412,7 +1606,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       if (player.dodgeT >= COMBAT.dodge.duration) player.dodgeT = -1
     }
     // Block wird wirksam, sobald nichts anderes läuft; der Zeitpunkt zählt für die Parade
-    const canGuard = guard.held && currentWeapon().melee && player.stunT <= 0 && player.drinkT < 0 && !(player.dodgeT >= 0) && (melee.phase === 'idle' || melee.phase === 'recover')
+    const canGuard = guard.held && currentWeapon().melee && player.stunT <= 0 && player.drinkT < 0 && !(player.dodgeT >= 0) && (melee.phase === 'idle' || (melee.phase === 'recover' && recoverFree('guard')))
     if (canGuard && !guard.active) {
       if (melee.phase === 'recover') resetMelee()
       guard.active = true
@@ -1436,6 +1630,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       player.healT -= h
       player.hp = Math.min(player.maxHp, player.hp + (COMBAT.flask.heal / COMBAT.flask.healTime) * h)
     }
+    updateInputBuffer()
   }
 
   function addFlaskFill(n) {
@@ -1453,6 +1648,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
   // ---------- Gegnerangriffe (combat.js) ----------
   function cancelEnemyAttack(e) {
     e.atk = null
+    e.atkDelay = null
     e.atkPose = null
     e.attackT = -1
     if (e.glow) e.glow.visible = false
@@ -1467,6 +1663,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     if (!atk) return
     e.atk = atk
     e.atkT = 0
+    e.atkStartT = time
+    e.atkLanded = false
+    // verzögerter Schlag? (combat.js DELAY: je verwundeter, desto öfter)
+    e.atkDelay = planDelay(e.type, atk, e.hp / e.maxHp, !!e.pat.phase2)
     e.atkDone = new Set()
     e.atkWarned = new Set()
     e.attackT = 0
@@ -1478,6 +1678,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
   }
 
   function endEnemyAttack(e) {
+    // Kette ohne Treffer (geblockt, pariert, ausgewichen): kurz offen
+    if (e.atk?.hits.length && !e.atkLanded) e.openUntil = time + GUARD_RULES.openChain
     cancelEnemyAttack(e)
     const [a, b] = COMBAT.lull
     e.lull = Math.random() < COMBAT.followUp ? 0.05 : (a + Math.random() * (b - a)) * (e.def.boss ? 0.6 : 1)
@@ -1535,7 +1737,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     const hit = { ...h, dmg: Math.round(h.dmg * dmgMul) }
     const r = resolveHit({ ...defenseState(), facingCos }, atk, hit)
     runLog?.event('defense', { atk: `${e.type}.${atk.id}`, result: r.result })
+    // für die Angriffswahl: geblockte Treffer in Folge (Deckungsbrecher); ein Treffer zählt als „gelandet“
+    if (e.alive) {
+      if (r.result === 'block') e.blockedStreak = (e.blockedStreak ?? 0) + 1
+      else e.blockedStreak = 0
+      if ((r.result === 'hit' || r.result === 'guardbreak') && e.atk === atk) e.atkLanded = true
+    }
     const src = enemySource(e, h.projectile ? 'spit' : null)
+    const dir = hitDirection(fromX, fromZ, h.style)
+    const wt = Math.min(1.8, Math.max(0.5, hit.dmg / 18)) // Wucht des Schlags auf die Deckung
     switch (r.result) {
       case 'dodge':
         if (r.close) {
@@ -1545,17 +1755,25 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         }
         return 'dodge'
       case 'parry':
-        onParry(e, atk, h)
+        onParry(e, atk, h, dir)
         return 'parry'
       case 'block':
         player.stamina = r.stamina
         player.staminaUse = 0
-        audio.block()
-        viewmodel.impact(0.7, 1)
-        camFx.pitch.v += 2.2
-        jolt(0.3)
-        sparksAt(guardPoint(), 6, 0xffc070)
-        if (r.dmg > 0) hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src, { chip: true })
+        audio.block(wt)
+        // Aufprall auf der Deckung: kurzer Stillstand, Waffe wird zurückgedrückt, Körper weicht einen halben Schritt
+        hitstop = Math.max(hitstop, 0.035 + 0.03 * wt)
+        viewmodel.defend('block', { side: dir.side, weight: wt })
+        camFx.pitch.v += 2.6 * wt
+        camFx.roll.v += dir.side * 2.2 * wt
+        camFx.fov.v += 18 * wt
+        torsoKick = { yaw: dir.side * 0.9 * wt, roll: -dir.side * 0.6 * wt, pitch: 0.9 * wt, fwd: -0.75 * wt, drop: -0.22 * wt, side: dir.side * 0.25 * wt }
+        player.vx -= dir.dx * 1.6 * wt
+        player.vz -= dir.dz * 1.6 * wt
+        jolt(0.35 * wt)
+        shake = Math.max(shake, 0.12 + 0.08 * wt)
+        sparksAt(guardPoint(), Math.round(6 + 6 * wt), 0xffc070)
+        if (r.dmg > 0) hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src, { chip: true, style: h.style })
         return 'block'
       case 'guardbreak':
         player.stamina = 0
@@ -1565,11 +1783,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         guard.lastRelease = time
         audio.guardBreak()
         addFeed('DECKUNG GEBROCHEN', '#ff4a4a')
-        viewmodel.impact(1.4, -1)
-        hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src)
+        hitstop = Math.max(hitstop, 0.1)
+        viewmodel.defend('break', { side: dir.side })
+        camFx.roll.v += (dir.side || 1) * 6
+        torsoKick = { yaw: (dir.side || 1) * 2.2, roll: -(dir.side || 1) * 1.6, pitch: 2.4, fwd: -1.6, drop: -0.5, side: (dir.side || 1) * 0.5 }
+        sparksAt(guardPoint(), 14, 0xff9040)
+        hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src, { style: h.style })
         return 'guardbreak'
       default:
-        hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src)
+        hurtPlayer(r.dmg, fromX, fromZ, h.projectile ? null : e, src, { style: h.style })
         if (r.dmg >= COMBAT.hitstun.threshold) {
           player.stunT = Math.max(player.stunT, COMBAT.hitstun.time)
           player.vx -= (dx / dl) * 4
@@ -1590,19 +1812,25 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
 
   const guardPoint = () => camera.position.clone().addScaledVector(forward(), 0.8).add(tmpV2.set(0, -0.15, 0))
 
-  function onParry(e, atk, h) {
+  function onParry(e, atk, h, dir = hitDirection(e.x, e.z, h?.style)) {
     audio.parry()
     hitstop = Math.max(hitstop, 0.12)
     slowmo = Math.max(slowmo, 0.18)
     impactFx = Math.min(1, impactFx + 0.8)
     camFx.fov.v -= 40
     camFx.pitch.v -= 1.5
-    viewmodel.impact(1.1, -1)
+    // Konterschwung: Waffe schlägt den Hieb weg, der Körper dreht kraftvoll mit (nach vorn, gegen die Schlagrichtung)
+    viewmodel.defend('parry', { side: dir.side })
+    camFx.roll.v -= dir.side * 3
+    camFx.yaw.v -= dir.side * 2
+    torsoKick = { yaw: -dir.side * 1.4, roll: dir.side * 0.7, pitch: dir.side ? -0.4 : -1.4, fwd: 0.55, drop: 0.12, side: -dir.side * 0.2 }
+    jolt(0.5)
     sparksAt(guardPoint(), 22, 0xfff0a0)
     addFeed('PARIERT', '#ffd84a')
     items.onParry?.()
     if (!e.alive) return
     e.lastHurtT = time
+    e.openUntil = time + GUARD_RULES.openParry
     e.posture -= e.postureMax * COMBAT.parry.posture
     if (e.posture <= 0) return breakPosture(e)
     // Fernkampf-Geschosse lassen sich nicht parieren; Nahkampf: der Gegner prallt zurück (Bosse halten stand)
@@ -1703,8 +1931,8 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       const dz = player.z - e.z
       const dist = Math.hypot(dx, dz)
       const sees = dist < 24 && lineOfSight(dungeon, e.x, e.z, player.x, player.z)
-      if (def.boss && e.state !== 'idle') bossInfo = { name: def.name, hp: Math.max(0, e.hp / e.maxHp), posture: e.posture / e.postureMax, broken: e.broken, boss: true }
-      else if (e.elite && e.state !== 'idle' && !bossInfo?.boss) bossInfo = { name: `ELITE-${def.name}`, hp: Math.max(0, e.hp / e.maxHp), posture: e.posture / e.postureMax, broken: e.broken }
+      if (def.boss && e.state !== 'idle') bossInfo = { name: def.name, hp: Math.max(0, e.hp / e.maxHp), posture: e.posture / e.postureMax, broken: e.broken, boss: true, guard: Math.ceil(e.guard), guardMax: e.guardMax, guardUp: !!e.guardUp }
+      else if (e.elite && e.state !== 'idle' && !bossInfo?.boss) bossInfo = { name: `ELITE-${def.name}`, hp: Math.max(0, e.hp / e.maxHp), posture: e.posture / e.postureMax, broken: e.broken, guard: Math.ceil(e.guard), guardMax: e.guardMax, guardUp: !!e.guardUp }
       const toPlayer = {
         yaw: Math.atan2(Math.sin(Math.atan2(dx, dz) - e.yaw), Math.cos(Math.atan2(dx, dz) - e.yaw)),
         pitch: Math.atan2(PLAYER.eye - 1.7 * def.scale, Math.max(0.5, dist)) * -1,
@@ -1733,6 +1961,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       }
       // Haltung erholt sich, wenn der Gegner eine Weile nicht getroffen wurde
       if (!e.broken && time - e.lastHurtT > COMBAT.posture.regenDelay) e.posture = Math.min(e.postureMax, e.posture + e.postureRegen * dt)
+      // Deckung: Punkte kommen langsam zurück; nach gebrochener Deckung wieder voll, sobald das Taumeln vorbei ist
+      if (e.guardMax) {
+        if (e.guardBroken && !(e.stun > 0)) {
+          e.guardBroken = false
+          e.guard = e.guardAfter = e.guardMax
+          e.guardBlockT = -99
+        } else if (!e.guardBroken) e.guard = regenGuard(e.guardAfter, e.guardMax, time - e.guardBlockT, e.hp / e.maxHp)
+        e.guardUp = guardsNow(e)
+      }
       // Angst (Kreischglocke, Schürze des Schlächters): weg vom Spieler, keine Angriffe
       if (e.fear > 0 && !(e.stun > 0)) {
         e.fear -= dt
@@ -1787,10 +2024,20 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         continue
       }
       e.lull -= dt
-      if (e.lull <= 0 && sees && !(def.ranged && e.parts.head.severed)) {
-        const id = nextAttack(e.type, e.pat, dist, time)
+      // Antwort auf einen geblockten Schlag: kommt nach GUARD_RULES.answer, egal was du tust
+      const answering = e.answerAt != null && time >= e.answerAt
+      if (e.answerAt != null && time - e.answerAt > 1.5) e.answerAt = null
+      // Nicht in deinen Hieb hinein: solange deine Waffe ausholt oder fliegt, halten sie Deckung (ihr Moment ist deine Erholung)
+      const intoSwing = !answering && e.guardUp && dist < (meleeWeapon().range ?? 2.7) + 0.8 && (melee.phase === 'windup' || melee.phase === 'charge' || melee.phase === 'strike')
+      if ((e.lull <= 0 || answering) && !intoSwing && sees && !(def.ranged && e.parts.head.severed)) {
+        // Angriffswahl per Bewertung (combat.js AI): Abstand, Abklingzeit, Wiederholung, Lage des Spielers
+        let side = Math.atan2(dx, dz) - e.yaw
+        side = Math.abs(Math.atan2(Math.sin(side), Math.cos(side)))
+        const id = chooseAttack(e.type, e.pat, { dist, angle: side, phase2: !!e.pat.phase2, vulnerable: playerVulnerable(), guardFor: guard.active ? time - guard.start : 0, blocked: e.blockedStreak ?? 0, now: time })
         if (id) {
+          if (answering) e.answerAt = null
           startEnemyAttack(e, id)
+          if (answering) e.atk.answer = true
           updateEnemyAttack(e, dt, dx, dz, dist, toPlayer, legs)
           continue
         }
@@ -1825,6 +2072,9 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         mx /= ml
         mz /= ml
         ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x + mx * speed * dt, e.z + mz * speed * dt, e.radius * 0.8)
+      } else if (keepAway && dist < (ATTACKS[e.type].spit?.min ?? 0) + 0.3 && dist > 0.05) {
+        // zu nah zum Spucken, zu weit für den Abwehrschlag: zurückweichen, bis wieder Platz zum Spucken ist
+        ;[e.x, e.z] = moveWithProps(e.x, e.z, e.x - (dx / dist) * speed * 0.7 * dt, e.z - (dz / dist) * speed * 0.7 * dt, e.radius * 0.8)
       }
       for (const o of enemies) {
         if (o === e || !o.alive || o.removed) continue
@@ -1856,17 +2106,24 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     return bossInfo
   }
 
+  /** Spieler gerade wehrlos? Dann bevorzugen Gegner ihre Strafangriffe (combat.js AI) */
+  function playerVulnerable() {
+    return player.drinkT >= 0 || player.stunT > 0 || player.stamina < 15 || (melee.phase === 'recover' && !melee.connected)
+  }
+
   /** ein laufender Angriff: Nachdrehen, Vorstoß, Treffer zur festen Zeit, Erholung */
   function updateEnemyAttack(e, dt, dx, dz, dist, toPlayer, legs) {
     const a = e.atk
     const before = e.atkT
-    e.atkT += dt
+    // Angriffsuhr: steht am Scheitel still, solange ein verzögerter Schlag hängt
+    e.atkT = advanceAttack(e.atkT, dt, e.atkDelay)
+    const holding = !!e.atkDelay?.holding
     const t = e.atkT
-    // bis track dreht sich der Gegner noch zum Spieler, danach ist die Richtung fest
-    if (t <= a.track) {
+    // bis track dreht sich der Gegner noch zum Spieler, danach ist die Richtung fest; beim Hängen verfolgt er dich
+    if (t <= a.track || holding) {
       let diff = Math.atan2(dx, dz) - e.yaw
       diff = Math.atan2(Math.sin(diff), Math.cos(diff))
-      e.yaw += diff * Math.min(1, dt * 6)
+      e.yaw += diff * Math.min(1, dt * COMBAT.enemyTrack.turn)
     }
     const ox = e.x
     const oz = e.z
@@ -1880,10 +2137,15 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
       return along > 0 && across < minD + 0.3 ? Math.min(step, Math.max(0, along - minD)) : step
     }
     // Nachrücken beim Ausholen: wer nur rückwärts läuft, wird trotzdem erreicht
+    // weicht der Spieler zurück, rückt der Gegner weiter nach (bis COMBAT.enemyTrack.chase-fach)
+    const nextSwing = a.hits.find((h, i) => !e.atkDone.has(i) && t < h.t && !h.projectile)
+    const gap = nextSwing ? dist - (nextSwing.range + PLAYER.radius) * 0.75 : 0
+    const stepLeft = (a.steps ?? []).filter((st) => t < st.to).reduce((sum, st) => sum + st.dist * (st.to - Math.max(t, st.from)) / (st.to - st.from), 0)
+    const chase = stepLeft > 0.05 ? Math.min(COMBAT.enemyTrack.chase, Math.max(1, gap / stepLeft)) : 1
     for (const st of a.steps ?? []) {
       if (!(t > st.from && before < st.to)) continue
       const k = (Math.min(t, st.to) - Math.max(before, st.from)) / (st.to - st.from)
-      const step = stopBefore(st.dist * k * (legs < 2 ? 0.4 : 1))
+      const step = stopBefore(st.dist * k * (legs < 2 ? 0.4 : 1) * chase)
       if (step > 0.001) [e.x, e.z] = moveWithProps(e.x, e.z, e.x + Math.sin(e.yaw) * step, e.z + Math.cos(e.yaw) * step, e.radius * 0.8)
     }
     if (a.lunge && t > a.lunge.from && before < a.lunge.to) {
@@ -1935,10 +2197,10 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     }
     if (!e.atk) return
     // Pose; Augen glühen rot vor unblockbaren Treffern und golden im Parier-Fenster
-    const pose = attackPose(a, t)
+    const pose = attackPose(a, t, e.atkDelay)
     e.atkPose = pose
     const nextHit = a.hits.find((h, i) => !e.atkDone.has(i) && t < h.t)
-    const parryNow = !!nextHit && isParryable(a, nextHit) && nextHit.t - t <= COMBAT.parry.window * COMBAT.windowScale
+    const parryNow = !holding && !!nextHit && isParryable(a, nextHit) && nextHit.t - t <= COMBAT.parry.window * COMBAT.windowScale
     setTelegraph(e, pose.danger || parryNow, parryNow ? 1 : pose.wind, parryNow)
     if (pose.danger) {
       const idx = a.hits.findIndex((h) => t < h.t)
@@ -1964,7 +2226,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     let best = null
     const ws = Math.max(0.2, items.worldScale)
     for (const e of enemies) {
-      if (!e.alive || e.removed || !e.atk) continue
+      if (!e.alive || e.removed || !e.atk || e.atkDelay?.holding) continue // hängt am Scheitel: kein Zeitring
       const a = e.atk
       const i = a.hits.findIndex((h, k) => !e.atkDone.has(k) && e.atkT < h.t)
       if (i < 0) continue
@@ -2396,7 +2658,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
     const probe = (off, len) => castRay(dungeon, player.x + 0.15 * Math.cos(player.yaw), player.z - 0.15 * Math.sin(player.yaw), -Math.sin(player.yaw + off), -Math.cos(player.yaw + off), len * horizontal) / horizontal
     const clearance = Math.min(probe(0, reach), probe(-0.55, reach * 0.8) / 0.8)
     const tuck = firing || melee.phase !== 'idle' || reloadRemaining > 0 || time < weapon.nextFire ? 0 : 1 - THREE.MathUtils.smoothstep(clearance, 0.34, reach)
-    viewmodel.update(motionDt, { lookDX, lookDY, speed, firing, sprint: sprintBlend, slide: slideBlend, stride, gait, tuck, melee: meleeView(), lead: { yaw: -bodycam.lagYaw.x, pitch: -bodycam.lagPitch.x } })
+    viewmodel.update(motionDt, { lookDX, lookDY, speed, firing, sprint: sprintBlend, slide: slideBlend, stride, gait, tuck, melee: meleeView(), lead: { yaw: -bodycam.lagYaw.x, pitch: -bodycam.lagPitch.x }, guard: guard.active && mode === 'play', realDt: mode === 'paused' ? 0 : rawDt })
     viewmodel.scene.visible = mode === 'play' || mode === 'fade' || mode === 'paused'
     lookDX = 0
     lookDY = 0
@@ -2440,7 +2702,7 @@ export function createGame(canvas, { onHud, onGameOver, onLoading, onDiscover, o
         bestCos = c
       }
     }
-    return best ? { name: best.def.name, hp: Math.max(0, best.hp / best.maxHp), posture: best.posture / best.postureMax, broken: best.broken } : null
+    return best ? { name: best.def.name, hp: Math.max(0, best.hp / best.maxHp), posture: best.posture / best.postureMax, broken: best.broken, guard: Math.ceil(best.guard), guardMax: best.guardMax, guardUp: !!best.guardUp } : null
   }
 
   function emitHud() {

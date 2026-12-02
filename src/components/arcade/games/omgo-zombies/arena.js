@@ -1,5 +1,5 @@
-// OMGO ZOMBIES: die Arena. Ein umzäunter Hof bei Nacht mit Absperrungen, Kisten, Wachturm und
-// vier Toren, durch die die Zombies hereinkommen.
+// OMGO ZOMBIES: die Arena. Ein weitläufiger umzäunter Hof bei Nacht mit Absperrungen, Kisten,
+// Wachturm und zehn Toren, durch die die Zombies hereinkommen.
 //
 // Die Spiellogik arbeitet auf einem Raster aus 1x1-Zellen (für Kollision und Wegfindung),
 // three.js baut daraus die Szene.
@@ -20,8 +20,8 @@ import {
 // ---------- Raster ----------
 // Innenraum x ∈ [-HALF_W, HALF_W], z ∈ [-HALF_D, HALF_D]; um den Zaun liegt ein Rand, auf dem
 // die Zombies erscheinen und zu den Toren laufen.
-export const HALF_W = 18
-export const HALF_D = 13
+export const HALF_W = 34
+export const HALF_D = 24
 const MARGIN = 4
 export const COLS = (HALF_W + MARGIN) * 2
 export const ROWS = (HALF_D + MARGIN) * 2
@@ -35,41 +35,62 @@ export const inGrid = (ix, iz) => ix >= 0 && iz >= 0 && ix < COLS && iz < ROWS
 export const cellCenterX = (ix) => ix - OX + 0.5
 export const cellCenterZ = (iz) => iz - OZ + 0.5
 
-// Hindernisse in Weltkoordinaten (linke obere Ecke x/z, Breite w, Tiefe d)
+// Hindernisse in Weltkoordinaten (linke obere Ecke x/z, Breite w, Tiefe d).
+// Abstände untereinander mindestens 2 Zellen, damit auch große Zombies (Tank, 1,44 breit) durchpassen.
 const BARRIERS = [
-  { x: -11, z: -7, w: 4, d: 1 },
-  { x: 7, z: -9, w: 1, d: 4 },
-  { x: -8, z: 4, w: 1, d: 4 },
-  { x: 7, z: 6, w: 4, d: 1 },
-  { x: -1, z: -2, w: 2, d: 1 },
-  { x: -15, z: -1, w: 1, d: 3 },
-  { x: 14, z: -1, w: 1, d: 3 },
+  { x: -22, z: -13, w: 6, d: 1 },
+  { x: 14, z: -17, w: 1, d: 6 },
+  { x: -15, z: 7, w: 1, d: 6 },
+  { x: 14, z: 12, w: 6, d: 1 },
+  { x: -2, z: -4, w: 4, d: 1 },
+  { x: -29, z: -2, w: 1, d: 5 },
+  { x: 28, z: -2, w: 1, d: 5 },
+  { x: -6, z: 15, w: 5, d: 1 },
+  { x: 4, z: -20, w: 5, d: 1 },
+  { x: 24, z: -10, w: 4, d: 1 },
+  { x: -26, z: 16, w: 4, d: 1 },
+  { x: 22, z: 3, w: 1, d: 4 },
+  { x: -8, z: -18, w: 1, d: 4 },
 ]
 
 const CRATES = [
-  { x: -15, z: -11, w: 2, d: 2 },
-  { x: 13, z: 9, w: 2, d: 2 },
-  { x: 13, z: -11, w: 1, d: 1 },
-  { x: 15, z: -10, w: 1, d: 1 },
-  { x: -15, z: 9, w: 2, d: 1 },
-  { x: 2, z: 10, w: 1, d: 1 },
-  { x: -3, z: -11, w: 1, d: 1 },
+  { x: -29, z: -21, w: 2, d: 2 },
+  { x: 26, z: 18, w: 2, d: 2 },
+  { x: 25, z: -21, w: 1, d: 1 },
+  { x: 28, z: -19, w: 1, d: 1 },
+  { x: -29, z: 19, w: 2, d: 1 },
+  { x: 4, z: 19, w: 1, d: 1 },
+  { x: -6, z: -22, w: 1, d: 1 },
+  { x: -14, z: -6, w: 2, d: 2 },
+  { x: 9, z: 3, w: 2, d: 1 },
+  { x: -20, z: -21, w: 1, d: 2 },
+  { x: 18, z: -4, w: 1, d: 1 },
+  { x: -22, z: 2, w: 2, d: 2 },
+  { x: 6, z: 9, w: 1, d: 1 },
 ]
 
 export const START_BARRELS = [
-  [-4.5, -4.5],
-  [4.5, 3.5],
-  [-11.5, 7.5],
-  [10.5, -4.5],
+  [-8.5, -8.5],
+  [8.5, 6.5],
+  [-22.5, 13.5],
+  [20.5, -7.5],
+  [0.5, -14.5],
+  [-25.5, -8.5],
+  [26.5, 8.5],
 ]
 
 // Tore: Lücken im Zaun (Mitte und halbe Breite in Zellen entlang der Seite)
 const GATES = [
-  { side: 'north', at: -6, half: 2 },
-  { side: 'north', at: 9, half: 2 },
-  { side: 'south', at: 3, half: 2 },
-  { side: 'west', at: 2, half: 2 },
-  { side: 'east', at: -3, half: 2 },
+  { side: 'north', at: -22, half: 2 },
+  { side: 'north', at: 0, half: 2 },
+  { side: 'north', at: 20, half: 2 },
+  { side: 'south', at: -12, half: 2 },
+  { side: 'south', at: 6, half: 2 },
+  { side: 'south', at: 24, half: 2 },
+  { side: 'west', at: -10, half: 2 },
+  { side: 'west', at: 12, half: 2 },
+  { side: 'east', at: -14, half: 2 },
+  { side: 'east', at: 8, half: 2 },
 ]
 
 // Erscheinungspunkte vor den Toren, außerhalb des Zauns
@@ -138,9 +159,9 @@ export function buildArena(scene) {
   group.add(floor)
 
   // Asphalt außen
-  asphalt.repeat.set(30, 30)
+  asphalt.repeat.set(60, 60)
   const outsideMat = keep(new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.95, color: 0x8880a8 }))
-  const outside = new THREE.Mesh(keep(new THREE.PlaneGeometry(160, 160)), outsideMat)
+  const outside = new THREE.Mesh(keep(new THREE.PlaneGeometry(320, 320)), outsideMat)
   outside.rotation.x = -Math.PI / 2
   outside.position.y = -0.01
   outside.receiveShadow = true
@@ -154,6 +175,7 @@ export function buildArena(scene) {
   slimeGeo.rotateX(-Math.PI / 2)
   const slimeSpots = [
     [-12, 2, 2.2], [9, -3, 1.6], [3, 7, 1.8], [-6, -10, 1.4], [16, 5, 1.6], [-17, -6, 2], [6, -12, 1.5],
+    [-27, 10, 2.4], [24, -15, 2], [11, 19, 1.7], [-18, -19, 1.9], [30, 14, 1.5], [-31, -14, 1.6], [19, 0, 1.4], [-4, 21, 2],
   ]
   for (const [x, z, s] of slimeSpots) {
     const spot = new THREE.Mesh(slimeGeo, slimeMat)
@@ -296,6 +318,9 @@ export function buildArena(scene) {
     keep(new THREE.MeshStandardMaterial({ map: bioTex, roughness: 0.6, metalness: 0.3 })),
   )
   sign.position.set(-13, 1.6, -HALF_D - 0.45)
+  const sign3 = sign.clone()
+  sign3.position.set(14, 1.6, -HALF_D - 0.45)
+  group.add(sign3)
   group.add(sign)
   const sign2 = sign.clone()
   sign2.position.set(HALF_W + 0.45, 1.6, 6)
@@ -337,7 +362,7 @@ export function buildArena(scene) {
   group.add(tower)
 
   // Suchscheinwerfer vom Turm
-  const searchlight = new THREE.SpotLight(0xd8e6ff, 160, 45, 0.22, 0.6, 1.4)
+  const searchlight = new THREE.SpotLight(0xd8e6ff, 220, 90, 0.2, 0.6, 1.2)
   searchlight.position.set(tower.position.x, 8.4, tower.position.z)
   scene.add(searchlight, searchlight.target)
 
@@ -358,9 +383,9 @@ export function buildArena(scene) {
     return () => (s = (s * 16807) % 2147483647) / 2147483647
   })()
   const houses = []
-  for (let x = -40; x < 40; x += 4 + houseRandom() * 3) houses.push([x, -HALF_D - 9 - houseRandom() * 8])
-  for (let x = -40; x < 40; x += 5 + houseRandom() * 3) houses.push([x, HALF_D + 11 + houseRandom() * 6])
-  for (let z = -16; z < 16; z += 5 + houseRandom() * 3) {
+  for (let x = -HALF_W - 22; x < HALF_W + 22; x += 4 + houseRandom() * 3) houses.push([x, -HALF_D - 9 - houseRandom() * 8])
+  for (let x = -HALF_W - 22; x < HALF_W + 22; x += 5 + houseRandom() * 3) houses.push([x, HALF_D + 11 + houseRandom() * 6])
+  for (let z = -HALF_D - 3; z < HALF_D + 3; z += 5 + houseRandom() * 3) {
     houses.push([-HALF_W - 10 - houseRandom() * 6, z])
     houses.push([HALF_W + 10 + houseRandom() * 6, z])
   }
@@ -384,10 +409,12 @@ export function buildArena(scene) {
   Object.assign(moon.shadow.camera, { left: -26, right: 26, top: 22, bottom: -22, near: 1, far: 70 })
   moon.shadow.bias = -0.0005
   moon.shadow.normalBias = 0.03
-  scene.add(moon)
+  // Der Schattenbereich folgt dem Spieler, sonst wäre die Auflösung auf dem großen Hof zu grob
+  const MOON_OFFSET = moon.position.clone()
+  scene.add(moon, moon.target)
 
-  // Zwei Laternen mit warmem Licht in den Ecken
-  const lampPosts = [[HALF_W - 1.5, HALF_D - 1.5], [-HALF_W + 1.5, HALF_D - 1.5]]
+  // Laternen mit warmem Licht in den Ecken und in der Mitte
+  const lampPosts = [[HALF_W - 1.5, HALF_D - 1.5], [-HALF_W + 1.5, HALF_D - 1.5], [HALF_W - 1.5, -HALF_D + 1.5], [-3.5, 1.5]]
   const lights = [hemi, moon, searchlight]
   const bulbMat = keep(new THREE.MeshBasicMaterial({ color: 0xffb35c, toneMapped: false }))
   for (const [x, z] of lampPosts) {
@@ -404,10 +431,12 @@ export function buildArena(scene) {
   }
 
   return {
-    update(time) {
+    update(time, focusX = 0, focusZ = 0) {
       // Scheinwerfer schwenkt über den Hof
       const t = time * 0.32
-      searchlight.target.position.set(Math.sin(t) * 13, 0, Math.sin(t * 1.7) * 9)
+      searchlight.target.position.set(Math.sin(t) * HALF_W * 0.72, 0, Math.sin(t * 1.7) * HALF_D * 0.7)
+      moon.target.position.set(focusX, 0, focusZ)
+      moon.position.set(focusX + MOON_OFFSET.x, MOON_OFFSET.y, focusZ + MOON_OFFSET.z)
       const blink = Math.sin(time * 6) > 0
       lampMat.color.setHex(blink ? 0xff3b2a : 0x3a0a08)
       for (const lamp of gateLamps) lamp.scale.setScalar(blink ? 1.15 : 0.9)

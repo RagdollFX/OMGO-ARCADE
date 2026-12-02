@@ -157,13 +157,18 @@ export const ELITE = {
 
 // ---------- Gegnerskalierung (ohne Obergrenze) ----------
 export const hpMultiplier = (wave) => 1 + 0.065 * (wave - 1) + 0.0015 * (wave - 1) ** 2
+// Atempause in Welle 5–11: hier wurden Builds ohne Flächenschaden in der Simulation meist überrannt.
+// Weniger Zombies und etwas weniger HP, mit weichem Übergang davor und danach
+export const earlyRelief = (wave) => (wave >= 6 && wave <= 10 ? 1 : wave === 5 || wave === 11 ? 0.5 : 0)
+export const reliefCount = (wave) => 1 - 0.2 * earlyRelief(wave)
+export const reliefHp = (wave) => 1 - 0.1 * earlyRelief(wave)
 export const damageMultiplier = (wave) => 1 + 0.035 * (wave - 1) + 0.00015 * (wave - 1) ** 2
 
 export function enemyStats(type, wave, elite = false) {
   const base = ENEMIES[type]
   const stats = {
     ...base,
-    hp: Math.round(base.hp * hpMultiplier(wave)),
+    hp: Math.round(base.hp * hpMultiplier(wave) * reliefHp(wave)),
     damage: Math.round(base.damage * damageMultiplier(wave)),
     elite,
   }
@@ -181,7 +186,7 @@ export function enemyStats(type, wave, elite = false) {
 export const WAVE_BREAK = 7
 export const FIRST_BREAK = 2.6
 
-export const waveCount = (wave) => Math.round(25 + 6 * (wave - 1) + Math.min(0.18 * (wave - 1) ** 2, 160))
+export const waveCount = (wave) => Math.round((25 + 6 * (wave - 1) + Math.min(0.18 * (wave - 1) ** 2, 160)) * reliefCount(wave))
 export const spawnDuration = (wave) => Math.min(55, 35 + (wave - 1))
 export const maxActive = (wave) => Math.min(90, 18 + 2 * wave)
 

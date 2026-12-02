@@ -58,6 +58,7 @@ const TYPES = {
     hair: null,
     clothChest: true,
     rags: true,
+    weapon: 'shiv',
   },
   spitter: {
     skin: ['#937aae', '#7f6799', '#6c5685'],
@@ -70,6 +71,7 @@ const TYPES = {
     pustules: '#9cff4a',
     clothChest: true,
     robe: true,
+    weapon: 'knife',
   },
   brute: {
     skin: ['#bf8a68', '#ab785a', '#94664c'],
@@ -82,6 +84,8 @@ const TYPES = {
     apron: '#5a3a24',
     belt: true,
     scars: true,
+    weapon: 'club',
+    shield: true,
   },
   butcher: {
     skin: ['#cf9a7c', '#bb8668', '#a47256'],
@@ -94,7 +98,7 @@ const TYPES = {
     apron: '#d6cfbe',
     belt: true,
     hood: '#2a1d16',
-    cleaver: true,
+    weapon: 'cleaver',
   },
 }
 
@@ -311,6 +315,87 @@ export function cleaverModel() {
   return m
 }
 
+// Waffen der Gegner (wie das Beil an den rechten Unterarm gehängt): y = entlang des Arms (Griff oben, beim
+// Handgelenk), z = Schneide nach vorn. Rost, Scharten, Blut: sie sind lange in Gebrauch.
+
+// Ghul: rostige Klinge aus einem Stück Blech, Griff mit Lumpen umwickelt
+export function shivModel() {
+  // lang genug, um sie auf Kampfdistanz zu sehen (≈ 0,8 m), helle Schneide gegen den dunklen Hintergrund
+  const m = new VoxelModel(4, 36, 9, { origin: [2, 33, 2] })
+  for (let y = 27; y < 36; y++) m.box(1, y, 1, 2, y, 3, m.pal(h3(0, y, 0, 4) < 0.5 ? '#6a5844' : '#4a3c2c'))
+  m.box(0, 26, 0, 3, 26, 5, m.pal('#5a5e64', METAL))
+  for (let y = 2; y < 26; y++) {
+    const w = Math.max(1, Math.round(5.5 - (26 - y) * 0.05 - (y < 7 ? (7 - y) * 0.9 : 0)))
+    for (let z = 1; z < 1 + w; z++) {
+      const nick = z === w && w > 2 && h3(y, z, 1, 9) < 0.15
+      if (nick) continue
+      const rust = h3(y, z, 0, 5)
+      const c = z === w ? m.pal('#d0d5dc', METAL) : rust < 0.18 ? m.pal('#8a5432') : rust < 0.26 ? m.pal('#6a0a10', GLOSS) : m.pal(rust < 0.6 ? '#8f959d' : '#7c828a', METAL)
+      m.box(1, y, z, 2, y, z, c)
+    }
+  }
+  return m
+}
+
+// Spucker: kurzes Messer mit Knochengriff
+export function knifeModel() {
+  const m = new VoxelModel(3, 18, 5, { origin: [1.5, 16, 2] })
+  for (let y = 11; y < 18; y++) m.box(1, y, 1, 1, y, 2, m.pal(h3(0, y, 1, 6) < 0.6 ? '#d8ceb0' : '#bfb391'))
+  for (let y = 2; y < 11; y++) {
+    const w = y < 4 ? 1 : 2
+    for (let z = 1; z < 1 + w; z++) m.box(1, y, z, 1, y, z, z === w && w > 1 ? m.pal('#b8bec6', METAL) : m.pal('#5f646b', METAL))
+  }
+  return m
+}
+
+// Brutalo: schwere Holzkeule mit eingeschlagenen Nägeln und Eisenband
+export function clubModel() {
+  const m = new VoxelModel(11, 38, 11, { origin: [5.5, 34, 5.5] })
+  m.cylinder(5.5, 5.5, 27, 37, 1.6, m.pal('#3a2414'))
+  for (let y = 28; y < 37; y += 2) m.cylinder(5.5, 5.5, y, y, 1.9, m.pal('#22140c'))
+  for (let y = 3; y < 27; y++) {
+    const r = 2 + (27 - y) * 0.11
+    m.cylinder(5.5, 5.5, y, y, r, m.pal(h3(0, y, 0, 7) < 0.5 ? '#6e4a2a' : '#5a3a20'))
+  }
+  m.cylinder(5.5, 5.5, 22, 23, 3.1, m.pal('#3a3c42', METAL))
+  for (let i = 0; i < 16; i++) {
+    const y = 4 + Math.floor(h3(i, 1, 0, 8) * 16)
+    const a = h3(i, 2, 0, 8) * Math.PI * 2
+    const r = 2 + (27 - y) * 0.11
+    const x0 = Math.round(5.5 + Math.cos(a) * r)
+    const z0 = Math.round(5.5 + Math.sin(a) * r)
+    const x1 = Math.round(5.5 + Math.cos(a) * (r + 1.6))
+    const z1 = Math.round(5.5 + Math.sin(a) * (r + 1.6))
+    m.line([x0, y, z0], [x1, y, z1], m.pal(i % 3 ? '#8a9098' : '#6a0a10', i % 3 ? METAL : GLOSS))
+  }
+  m.meta = { wood: true }
+  return m
+}
+
+// Brutalo: Bretterschild (linker Unterarm), Bretter mit Eisenbuckel, Nieten und Kerben. Fläche in x/y, blickt nach +z.
+export function plankShieldModel() {
+  const R = 11
+  const m = new VoxelModel(2 * R + 1, 2 * R + 1, 3, { origin: [R + 0.5, R + 0.5, 0] })
+  const woods = ['#6e4a2a', '#5e3e22', '#7a5432', '#523620']
+  for (let x = 0; x <= 2 * R; x++)
+    for (let y = 0; y <= 2 * R; y++) {
+      const d = Math.hypot(x - R, y - R)
+      if (d > R) continue
+      const notch = d > R - 2 && h3(x, y, 0, 11) < 0.12
+      if (notch) continue
+      const plank = Math.floor(x / 4)
+      const rim = d > R - 1.2
+      const c = rim ? m.pal('#3a3c42', METAL) : (x % 4 === 0 ? m.pal('#2e1e10') : h3(x, y, 1, 12) < 0.08 ? m.pal('#6a0a10', GLOSS) : m.pal(woods[plank % 4]))
+      m.box(x, y, 1, x, y, 1, c)
+      if (d < R - 1) m.box(x, y, 0, x, y, 0, m.pal(woods[(plank + 1) % 4]))
+    }
+  m.ellipsoid(R, R, 2, 3, 3, 1.4, m.pal('#4a4d52', METAL))
+  for (const [x, y] of [[R - 6, R], [R + 6, R], [R, R - 6], [R, R + 6]]) m.box(x, y, 2, x, y, 2, m.pal('#8a9098', METAL))
+  return m
+}
+
+const WEAPON_MODELS = { shiv: shivModel, knife: knifeModel, club: clubModel, cleaver: () => cleaverModel() }
+
 /** Gelenkpositionen je Typ (Schulterbreite folgt der Brust) */
 function jointsFor(t, armR0) {
   const j = Object.fromEntries(PART_DEFS.map((p) => [p.name, [...p.joint]]))
@@ -346,7 +431,8 @@ export function buildCharacterModels(type) {
     legUR: models.thigh,
     legLL: models.shin,
     legLR: models.shin,
-    cleaver: t.cleaver ? cleaverModel() : null,
+    weapon: t.weapon ? WEAPON_MODELS[t.weapon]() : null,
+    shield: t.shield ? plankShieldModel() : null,
     joints: jointsFor(t, armR0),
   }
 }

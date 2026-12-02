@@ -33,8 +33,10 @@ export function enemyTemplate(type) {
   const scale = VOXEL * def.scale
   const geos = {}
   for (const p of PART_DEFS) geos[p.name] ??= meshVoxels(models[p.name], scale)
-  const cleaver = models.cleaver ? { model: models.cleaver, geos: meshVoxels(models.cleaver, scale) } : null
-  t = { type, def, models, scale, geos, cleaver, joints: models.joints }
+  // Waffe (rechte Hand) und Schild (linker Unterarm), siehe models/characters.js
+  const weapon = models.weapon ? { model: models.weapon, geos: meshVoxels(models.weapon, scale) } : null
+  const shield = models.shield ? { model: models.shield, geos: meshVoxels(models.shield, scale) } : null
+  t = { type, def, models, scale, geos, weapon, shield, joints: models.joints }
   templates.set(type, t)
   return t
 }
@@ -42,7 +44,8 @@ export function enemyTemplate(type) {
 export function disposeEnemyTemplates() {
   for (const t of templates.values()) {
     for (const g of Object.values(t.geos)) disposeMeshSet(g)
-    if (t.cleaver) disposeMeshSet(t.cleaver.geos)
+    if (t.weapon) disposeMeshSet(t.weapon.geos)
+    if (t.shield) disposeMeshSet(t.shield.geos)
   }
   templates.clear()
 }
@@ -119,13 +122,25 @@ export function createEnemy(type, mats) {
     e.flinch[p.name] = { x: { x: 0, v: 0 }, z: { x: 0, v: 0 } }
   }
   for (const p of PART_DEFS) (p.parent ? e.parts[p.parent].pivot : root).add(e.parts[p.name].pivot)
-  if (tpl.cleaver) {
+  const attach = (set, solid) => {
     const g = new THREE.Group()
-    for (const [kind, geo] of Object.entries(tpl.cleaver.geos)) if (geo) g.add(new THREE.Mesh(geo, kind === 'solid' ? mats.metal : mats[kind]))
+    for (const [kind, geo] of Object.entries(set.geos)) if (geo) g.add(new THREE.Mesh(geo, kind === 'solid' ? solid : mats[kind]))
+    return g
+  }
+  if (tpl.weapon) {
+    // in der rechten Faust, Klinge nach vorn-unten
+    const g = attach(tpl.weapon, tpl.weapon.model.meta?.wood ? mats.wood : mats.metal)
     g.position.set(0, -14 * tpl.scale, 0.02)
     g.rotation.x = -0.3
     e.parts.armLR.pivot.add(g)
-    e.cleaver = g
+    e.weapon = g
+  }
+  if (tpl.shield) {
+    // außen am linken Unterarm; die Fläche bleibt beim Heben des Arms aufrecht (animateEnemy)
+    const g = attach(tpl.shield, mats.wood)
+    g.position.set(3.6 * tpl.scale, -8 * tpl.scale, 0.04 * tpl.scale)
+    e.parts.armLL.pivot.add(g)
+    e.shield = g
   }
   initBody(e)
   return e
@@ -535,6 +550,9 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
     wind = t < 0.45 ? smooth(t / 0.45) : t < 0.62 ? 1 - smooth((t - 0.45) / 0.17) : 0
     strike = t < 0.45 ? 0 : t < 0.62 ? smooth((t - 0.45) / 0.17) : 1 - smooth((t - 0.62) / 0.38)
   }
+  // Deckung (combat.js GUARD): Waffe quer vor dem Körper, Schild vor der Brust; ein Block lässt den Arm zurückprellen
+  e.guardK = (e.guardK ?? 0) + ((e.guardUp && !e.atkPose ? 1 : 0) - (e.guardK ?? 0)) * Math.min(1, dt * 12)
+  const gk = e.guardK
   const both = style === 'over' || style === 'stomp' || style === 'roar' || style === 'lunge'
   // Rumpf je Art: über Kopf weit zurück und kräftig nach vorn, Sprung geduckt nach vorn, Schrei aufgerichtet
   const chestWind = style === 'over' || style === 'stomp' ? -0.6 : style === 'lunge' ? 0.45 : style === 'roar' ? -0.5 : -0.35
@@ -636,9 +654,20 @@ export function animateEnemy(e, dt, moveSpeed, toPlayer) {
           uz += wind * (both ? 0.15 : 0.3) * sgn
         }
       }
+      if (gk > 0.01 && !(wind > 0 || strike > 0)) {
+        // rechts: Waffe hoch und quer, links: Schild (oder freie Hand) vor die Brust
+        const shieldArm = sgn > 0
+        const gx = shieldArm ? (e.shield ? -1.25 : -0.9) : -1.55
+        const gl = shieldArm ? (e.shield ? -1.0 : -1.2) : -1.35
+        fx = fx * (1 - gk) + gx * gk
+        lx = lx * (1 - gk) + gl * gk
+        uz = uz * (1 - gk) + (shieldArm ? 0.25 : -0.35) * gk
+      }
       set(u, fx, 0, uz)
       set(l, lx, 0, 0)
     }
+    // Schild bleibt aufrecht und blickt nach vorn, egal wie der Arm steht
+    if (e.shield && !P.armLL.severed && !P.armUL.severed) e.shield.rotation.x = -(P.armUL.pivot.rotation.x + P.armLL.pivot.rotation.x + (P.chest.pivot?.rotation.x ?? 0))
   } else {
     // Kriechen: Bauch nach unten, Arme ziehen im Wechsel
     const stride = 0.5 * s
